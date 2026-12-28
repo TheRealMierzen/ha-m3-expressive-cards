@@ -10,6 +10,13 @@ not what changed in the source.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Body Stats: the change shown for sleep is measured against real nights.**
+  A wearable reports a half-finished night until the full one syncs, and those
+  hours were averaged in, so sleep could read "up 2 h" after an ordinary
+  night, or as short for days when it was not.
+
 ## [0.7.0] - 2026-12-28
 
 ### Changed

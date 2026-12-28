@@ -16,7 +16,7 @@ const CARRY_DAYS = 14;
 /** Fewer nights than this is not a week to compare against. */
 const MIN_WEEK_POINTS = 3;
 
-/** Daily means per entity, indexed by how many days ago; 0 is today. */
+/** One figure per day per entity, indexed by how many days ago; 0 is today. */
 export type Series = Map<string, Array<number | undefined>>;
 
 interface StatisticRow {
@@ -30,35 +30,57 @@ function startOfDay(at: number): number {
   return d.getTime();
 }
 
+/** The hour, local time, a finished night is read at. Late enough for a
+ * sleep-in to have synced, early enough that the next night has not begun. */
+const NIGHT_READ_HOUR = 20;
+
+function startMs(row: StatisticRow): number {
+  return typeof row.start === "number" ? row.start : Date.parse(row.start);
+}
+
 /**
- * Daily means from the recorder's long-term statistics, the same source the
- * activity heatmap reads. Home Assistant only keeps them for entities that
- * declare a state_class, so a template sensor or an input_number without one
- * simply has no past here, and the card shows its current value alone.
+ * One figure per day per entity from the recorder's long-term statistics, the
+ * same source the activity heatmap reads. Home Assistant only keeps them for
+ * entities that declare a state_class, so a template sensor or an
+ * input_number without one simply has no past here, and the card shows its
+ * current value alone.
  *
- * A sensor that changes once a day, like last night's sleep, has a daily mean
- * that blends two nights around the hour it updates. That is fine for an
- * average over a week and can put "since Tuesday" a day out.
+ * Most entities take the day's mean. The ones in `nightly` cannot: a wearable
+ * publishes a night while it is still being slept, so the sensor reads twenty
+ * minutes from midnight until the full night syncs next morning, and the
+ * day's mean lands hours short of any night actually slept. Those are read
+ * once a day in the evening instead, from the hourly statistics.
  */
-export async function fetchSeries(hass: HomeAssistant, ids: string[], now: number): Promise<Series> {
+export async function fetchSeries(hass: HomeAssistant, ids: string[], nightly: string[], now: number): Promise<Series> {
   const series: Series = new Map();
   if (typeof hass.callWS !== "function" || ids.length === 0) return series;
   const today = startOfDay(now);
-  const response = await hass.callWS<Record<string, StatisticRow[]>>({
-    type: "recorder/statistics_during_period",
-    start_time: new Date(today - HISTORY_DAYS * DAY_MS).toISOString(),
-    end_time: new Date(now).toISOString(),
-    statistic_ids: ids,
-    period: "day",
-    types: ["mean"],
-  });
+  const ask = (period: "day" | "hour", wanted: string[]): Promise<Record<string, StatisticRow[]>> =>
+    wanted.length === 0
+      ? Promise.resolve({})
+      : hass.callWS!<Record<string, StatisticRow[]>>({
+          type: "recorder/statistics_during_period",
+          start_time: new Date(today - HISTORY_DAYS * DAY_MS).toISOString(),
+          end_time: new Date(now).toISOString(),
+          statistic_ids: wanted,
+          period,
+          types: ["mean"],
+        });
+  const [daily, hourly] = await Promise.all([
+    ask("day", ids.filter((id) => !nightly.includes(id))),
+    ask("hour", ids.filter((id) => nightly.includes(id))),
+  ]);
+
   for (const id of ids) {
-    const rows = response?.[id];
+    const byHour = nightly.includes(id);
+    const rows = (byHour ? hourly : daily)?.[id];
     if (!Array.isArray(rows)) continue;
     const days: Array<number | undefined> = [];
+    // Rows come oldest first, so the last hour that qualifies wins.
     for (const row of rows) {
-      const start = typeof row.start === "number" ? row.start : Date.parse(row.start);
+      const start = startMs(row);
       if (!Number.isFinite(start) || typeof row.mean !== "number" || !Number.isFinite(row.mean)) continue;
+      if (byHour && new Date(start).getHours() > NIGHT_READ_HOUR) continue;
       // Rounded, not floored: a daylight-saving day is 23 or 25 hours long.
       const ago = Math.round((today - startOfDay(start)) / DAY_MS);
       if (ago >= 0 && ago <= HISTORY_DAYS) days[ago] = row.mean;
@@ -96,7 +118,7 @@ function valueAt(days: Array<number | undefined>, ago: number): number | undefin
 /**
  * Changes and durations for every reading, worked out by replaying the past
  * through the same computeVals the card shows today with. Each earlier day
- * becomes a set of states holding that day's means, so a reading's verdict
+ * becomes a set of states holding that day's figures, so a reading's verdict
  * that day comes from the same bands, the same body-weight-relative maths
  * and the same recovery rule as its verdict now, with nothing restated.
  */

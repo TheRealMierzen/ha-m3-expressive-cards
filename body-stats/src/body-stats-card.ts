@@ -161,7 +161,10 @@ export class BodyStatsCard extends LitElement {
     this._historyKey = key;
     this._historyAt = now;
     const token = ++this._historyToken;
-    fetchSeries(hass, ids, now).then(
+    const nightly = [this._config.sleep_duration_entity, this._config.sleep_efficiency_entity].filter(
+      (id): id is string => typeof id === "string" && id !== ""
+    );
+    fetchSeries(hass, ids, nightly, now).then(
       (series) => {
         if (token !== this._historyToken) return;
         this._series = series;

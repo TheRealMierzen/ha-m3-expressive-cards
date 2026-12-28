@@ -10,6 +10,8 @@ not what changed in the source.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
 ### Changed
 
 - **Body Stats: the opened readings are a list.** An icon, the name and the
@@ -286,7 +288,8 @@ not what changed in the source.
 - A visual editor for every card, covering its common options.
 - MIT license.
 
-[Unreleased]: https://github.com/TheRealMierzen/ha-m3-expressive-cards/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/TheRealMierzen/ha-m3-expressive-cards/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/TheRealMierzen/ha-m3-expressive-cards/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/TheRealMierzen/ha-m3-expressive-cards/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/TheRealMierzen/ha-m3-expressive-cards/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/TheRealMierzen/ha-m3-expressive-cards/compare/v0.5.0...v0.6.0

@@ -23,6 +23,13 @@ const FULL_CONFIG: BodyStatsCardConfig = {
   bmi_entity: "sensor.bmi",
   water_entity: "sensor.body_water",
   protein_entity: "sensor.body_protein",
+  sleep_duration_entity: "sensor.time_asleep",
+  hrv_entity: "sensor.heart_rate_variability",
+  hrv_normal_entity: "sensor.heart_rate_variability_normal",
+  resting_hr_normal_entity: "sensor.resting_heart_rate_normal",
+  oxygen_entity: "sensor.blood_oxygen",
+  activity_entity: "sensor.active_minutes_this_week",
+  last_measured_entity: "bodymiscale.me",
 };
 
 // Drops a few entities entirely from config (distinct from an entity being
@@ -36,6 +43,13 @@ const PARTIAL_CONFIG: BodyStatsCardConfig = {
   bone_mass_entity: undefined,
   protein_entity: undefined,
   water_entity: undefined,
+  sleep_duration_entity: undefined,
+  hrv_entity: undefined,
+  hrv_normal_entity: undefined,
+  resting_hr_normal_entity: undefined,
+  oxygen_entity: undefined,
+  activity_entity: undefined,
+  last_measured_entity: undefined,
 };
 
 const card = document.createElement("m3-body-stats-card") as HTMLElement & {

@@ -44,6 +44,31 @@ export interface BodyStatsCardConfig {
   eyesight_left_entity?: string;
   /** sensor.*: right-eye visual acuity. See eyesight_left_entity. */
   eyesight_right_entity?: string;
+  /** sensor.*: how long last night's sleep was, in minutes or hours (read
+   * from the unit). The "Sleep" tile, and the head's second opinion. */
+  sleep_duration_entity?: string;
+  /** sensor.*: overnight heart rate variability in ms. With
+   * hrv_normal_entity it feeds the "Recovery" tile. */
+  hrv_entity?: string;
+  /** sensor.*: your own usual HRV — a rolling average. There is no
+   * population band worth judging HRV against, so without this (or the
+   * resting-heart-rate equivalent) there is no recovery verdict. */
+  hrv_normal_entity?: string;
+  /** sensor.*: your own usual resting heart rate, same idea. */
+  resting_hr_normal_entity?: string;
+  /** sensor.*: blood oxygen %, from a wearable. */
+  oxygen_entity?: string;
+  /** sensor.*: active minutes so far this week. */
+  activity_entity?: string;
+  /** Weekly target for activity_entity. Default 150. */
+  activity_goal?: number;
+  /** When the scale last measured: either an entity whose state is a
+   * timestamp, or one with a last_measurement_time attribute (bodymiscale).
+   * Once it is older than stale_after_days, everything the scale feeds is
+   * drawn faded. */
+  last_measured_entity?: string;
+  /** Default 14. */
+  stale_after_days?: number;
   /** sensor.*: resting heart rate in bpm. A standalone chest pin — not
    * nested under any region. */
   resting_hr_entity?: string;

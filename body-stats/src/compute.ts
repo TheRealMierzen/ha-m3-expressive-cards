@@ -271,7 +271,84 @@ function proteinLevel(v: number): Level {
   return higherBetter(v, 14, 17);
 }
 
+/** Hours slept: the adult recommendation is 7 or more, from the AASM/SRS
+ * consensus (https://aasm.org/seven-or-more-hours-of-sleep-per-night-a-health-necessity-for-adults/).
+ * Under 6 is where the same consensus stops calling it adequate. */
+function sleepHoursLevel(h: number): Level {
+  return higherBetter(h, 6, 7);
+}
+
+/** Wearables publish a night while it is still being slept, so the first
+ * value of the day can be twenty minutes. Below this it is an unfinished
+ * night, not a bad one, and gets no verdict. */
+const UNFINISHED_SLEEP_HOURS = 2;
+
+/** Blood oxygen from a wrist sensor reads a point or two under a fingertip
+ * oximeter, so this sits slightly below the clinical 95% line. */
+function oxygenLevel(v: number): Level {
+  return higherBetter(v, 90, 94);
+}
+
+export const DEFAULT_ACTIVITY_GOAL = 150;
+export const DEFAULT_STALE_AFTER_DAYS = 14;
+
+function hoursFrom(hass: HomeAssistant, entityId: string | undefined): number | null {
+  if (!entityId) return null;
+  const e = hass.states[entityId];
+  const v = toNumber(e?.state);
+  if (v == null) return null;
+  const unit = String(e.attributes.unit_of_measurement ?? "min").toLowerCase();
+  if (unit.startsWith("h")) return v;
+  if (unit === "s") return v / 3600;
+  return v / 60;
+}
+
+export function formatHours(hours: number): string {
+  const total = Math.round(hours * 60);
+  return `${Math.floor(total / 60)} h ${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Whole days since the scale last measured, or null when unknown. */
+export function daysSinceMeasured(hass: HomeAssistant, c: BodyStatsCardConfig, now: number): number | null {
+  const e = c.last_measured_entity ? hass.states[c.last_measured_entity] : undefined;
+  if (!e) return null;
+  const at = Date.parse(String(e.attributes.last_measurement_time ?? e.state));
+  return Number.isFinite(at) ? Math.max(0, Math.floor((now - at) / 86_400_000)) : null;
+}
+
+/** Recovery compares last night with your own normal rather than with
+ * anyone else's: HRV more than 15% under it, or a resting heart rate 4 bpm
+ * or more over it, each count once. A heuristic, not a medical score. */
+function recovery(hass: HomeAssistant, c: BodyStatsCardConfig): MetricVal {
+  const read = (id?: string) => (id ? toNumber(hass.states[id]?.state) : null);
+  const hrv = read(c.hrv_entity);
+  const hrvNormal = read(c.hrv_normal_entity);
+  const hr = read(c.resting_hr_entity);
+  const hrNormal = read(c.resting_hr_normal_entity);
+  const signs: boolean[] = [];
+  if (hrv != null && hrvNormal) signs.push(hrv < hrvNormal * 0.85);
+  if (hr != null && hrNormal) signs.push(hr >= hrNormal + 4);
+  if (signs.length === 0) return NO_VALUE;
+  const n = signs.filter(Boolean).length;
+  return {
+    value: n,
+    text: n === 0 ? "Normal" : n === 1 ? "Below normal" : "Low",
+    level: n === 0 ? "good" : n === 1 ? "ok" : "bad",
+  };
+}
+
 export interface ComputedBodyStats {
+  sleepDuration: MetricVal;
+  recovery: MetricVal;
+  hrv: MetricVal;
+  oxygen: MetricVal;
+  /** Level is only ever "good" (target met) or null: a week that has just
+   * started is not a problem to flag. */
+  activity: MetricVal;
+  activityGoal: number;
+  measuredDaysAgo: number | null;
+  /** The scale's figures are too old to be read as current. */
+  stale: boolean;
   sleep: MetricVal;
   eyesightLeft: MetricVal;
   eyesightRight: MetricVal;
@@ -285,7 +362,7 @@ export interface ComputedBodyStats {
   water: MetricVal;
   protein: MetricVal;
   /** Color driver for the head/brain silhouette region — sleep efficiency
-   * only. Eyesight is drawn on the head (it's the anatomically obvious
+   * and hours slept. Eyesight is drawn on the head (it's the anatomically obvious
    * spot) but deliberately doesn't feed into this: unlike visceral
    * fat/BMI, it's not a "reason" the head reads well or badly, it's an
    * unrelated metric that just happens to live on the same body part. */
@@ -313,11 +390,30 @@ export interface ComputedBodyStats {
  * their on-screen order) because muscle mass and bone mass need the raw
  * weight value to turn their kg reading into a body-weight-relative
  * figure, and weight's own displayed level needs BMI's. */
-export function computeVals(hass: HomeAssistant, c: BodyStatsCardConfig): ComputedBodyStats {
+export function computeVals(hass: HomeAssistant, c: BodyStatsCardConfig, now: number = Date.now()): ComputedBodyStats {
   const sex: Sex = c.sex;
   const age: Age = c.age;
 
-  const sleep = metric(hass, c.sleep_efficiency_entity, (v) => `${Math.round(v)}%`, sleepEfficiencyLevel);
+  const hours = hoursFrom(hass, c.sleep_duration_entity);
+  const unfinished = hours != null && hours < UNFINISHED_SLEEP_HOURS;
+  const sleepDuration: MetricVal =
+    hours == null
+      ? NO_VALUE
+      : unfinished
+        ? { value: null, text: "Not synced yet", level: null }
+        : { value: hours, text: formatHours(hours), level: sleepHoursLevel(hours) };
+  const efficiency = metric(hass, c.sleep_efficiency_entity, (v) => `${Math.round(v)}%`, sleepEfficiencyLevel);
+  const sleep = unfinished ? NO_VALUE : efficiency;
+
+  const hrv = metric(hass, c.hrv_entity, (v) => `${Math.round(v)} ms`, () => "good");
+  const oxygen = metric(hass, c.oxygen_entity, pct, oxygenLevel);
+  const activityGoal = c.activity_goal && c.activity_goal > 0 ? c.activity_goal : DEFAULT_ACTIVITY_GOAL;
+  const activityRaw = metric(hass, c.activity_entity, (v) => `${Math.round(v)} min`, () => "good");
+  const activity: MetricVal =
+    activityRaw.value != null && activityRaw.value < activityGoal ? { ...activityRaw, level: null } : activityRaw;
+
+  const measuredDaysAgo = daysSinceMeasured(hass, c, now);
+  const stale = measuredDaysAgo != null && measuredDaysAgo > (c.stale_after_days ?? DEFAULT_STALE_AFTER_DAYS);
 
   const eyeText = (v: number) => `20/${Math.round(v)}`;
   const eyesightLeft = metric(hass, c.eyesight_left_entity, eyeText, eyesightLevel);
@@ -346,6 +442,15 @@ export function computeVals(hass: HomeAssistant, c: BodyStatsCardConfig): Comput
   const protein = metric(hass, c.protein_entity, pct, proteinLevel);
 
   return {
+    sleepDuration,
+    recovery: recovery(hass, c),
+    // No verdict of its own; recovery is where it gets judged.
+    hrv: { ...hrv, level: null },
+    oxygen,
+    activity,
+    activityGoal,
+    measuredDaysAgo,
+    stale,
     sleep,
     eyesightLeft,
     eyesightRight,
@@ -358,7 +463,7 @@ export function computeVals(hass: HomeAssistant, c: BodyStatsCardConfig): Comput
     bmi,
     water,
     protein,
-    headLevel: sleep.level,
+    headLevel: worstOf(sleep.level, sleepDuration.level),
     torsoLevel: worstOf(bodyFat.level, visceralFat.level),
     armsLevel: worstOf(muscleMass.level, protein.level),
     weightLevel: worstOf(weight.level, bmi.level),

@@ -19,6 +19,12 @@ export interface FixtureState {
    * path, distinct from "never configured" (that's tested by editing the
    * card's config itself in main.ts). */
   restingHrUnavailable: boolean;
+  /** Wearable extras, optional so the older presets stay readable. */
+  minutesAsleep?: number;
+  hrv?: number;
+  oxygen?: number;
+  activeMinutes?: number;
+  weighedDaysAgo?: number;
 }
 
 function entity(id: string, state: string, extra: Partial<HassEntity["attributes"]> = {}): HassEntity {
@@ -47,6 +53,16 @@ export function buildFixtureEntities(s: FixtureState): HassEntity[] {
     entity("sensor.bmi", String(s.bmi)),
     entity("sensor.body_water", String(s.water), { unit_of_measurement: "%" }),
     entity("sensor.body_protein", String(s.protein), { unit_of_measurement: "%" }),
+    entity("sensor.time_asleep", String(s.minutesAsleep ?? 445), { unit_of_measurement: "min" }),
+    entity("sensor.heart_rate_variability", String(s.hrv ?? 41), { unit_of_measurement: "ms" }),
+    entity("sensor.heart_rate_variability_normal", "40", { unit_of_measurement: "ms" }),
+    // The usual resting rate follows the preset, so recovery is driven by HRV alone.
+    entity("sensor.resting_heart_rate_normal", String(s.restingHr), { unit_of_measurement: "bpm" }),
+    entity("sensor.blood_oxygen", String(s.oxygen ?? 96.2), { unit_of_measurement: "%" }),
+    entity("sensor.active_minutes_this_week", String(s.activeMinutes ?? 90), { unit_of_measurement: "min" }),
+    entity("bodymiscale.me", "ok", {
+      last_measurement_time: new Date(Date.now() - (s.weighedDaysAgo ?? 2) * 86_400_000).toISOString(),
+    }),
   ];
 }
 
@@ -101,6 +117,10 @@ export const PRESETS: Record<"good" | "ok" | "bad" | "mixed" | "typical", Fixtur
     water: 50,
     protein: 12,
     restingHrUnavailable: false,
+    minutesAsleep: 310,
+    hrv: 28,
+    oxygen: 91.5,
+    activeMinutes: 10,
   },
   mixed: {
     sleepEfficiency: 92, // good -> head should read good (eyesight no longer feeds into it)
@@ -135,5 +155,7 @@ export const PRESETS: Record<"good" | "ok" | "bad" | "mixed" | "typical", Fixtur
     water: 58,
     protein: 18,
     restingHrUnavailable: false,
+    activeMinutes: 170,
+    weighedDaysAgo: 96,
   },
 };

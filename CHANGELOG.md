@@ -10,6 +10,29 @@ not what changed in the source.
 
 ## [Unreleased]
 
+### Added
+
+- **Body Stats: tiles beside the body for what a wearable knows.** Up to four,
+  each shown only once its entity is set, and moved below the figure on a
+  narrow card:
+  - **Sleep** (`sleep_duration_entity`): hours slept, with sleep efficiency
+    under it. It also counts towards the head's colour. A night that is still
+    syncing says so instead of reading as a bad one.
+  - **Recovery** (`hrv_entity`, `hrv_normal_entity`,
+    `resting_hr_normal_entity`): last night against your own usual figures.
+  - **Oxygen** (`oxygen_entity`).
+  - **Active** (`activity_entity`, `activity_goal`): minutes this week, with a
+    bar towards the goal (150 unless set).
+- **Body Stats: old scale readings fade.** Point `last_measured_entity` at a
+  timestamp sensor or a bodymiscale entity, and once the last weigh-in is more
+  than `stale_after_days` (14) old, everything from the scale is drawn faded
+  and the card says how long ago it was.
+
+### Changed
+
+- **Body Stats: the line under the title now gives the verdict**, such as "All
+  looking good" or "Keep an eye on bone mass", instead of a usage hint.
+
 ## [0.6.1] - 2026-10-02
 
 ### Fixed

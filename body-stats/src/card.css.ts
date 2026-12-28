@@ -51,6 +51,20 @@ export const cardStyles = css`
     --on-lvl: var(--m3-on-surface-variant);
   }
 
+  /* A scale reading too old to be read as current keeps its verdict's hue
+     but loses its weight. Mixed into the neutral fill rather than set as
+     opacity, because the torso overlaps the limbs and a see-through torso
+     shows their joints. */
+  .stale.level-good {
+    --lvl: color-mix(in srgb, var(--m3-success) 34%, var(--m3-surface-container-highest));
+  }
+  .stale.level-ok {
+    --lvl: color-mix(in srgb, var(--m3-warning) 34%, var(--m3-surface-container-highest));
+  }
+  .stale.level-bad {
+    --lvl: color-mix(in srgb, var(--m3-error) 34%, var(--m3-surface-container-highest));
+  }
+
   /* display:block is implicit in real HA but has no default here, so it's
      explicit — otherwise an undefined custom element defaults to
      display:inline and collapses. */
@@ -144,6 +158,10 @@ export const cardStyles = css`
     text-overflow: ellipsis;
   }
   .supporting {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
     margin-top: 2px;
     color: var(--m3-on-surface-variant);
   }
@@ -217,7 +235,8 @@ export const cardStyles = css`
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
-  .weight-chip.level-unset .wc-value {
+  .weight-chip.level-unset .wc-value,
+  .weight-chip.stale .wc-value {
     color: var(--m3-on-surface);
   }
   .wc-sub {
@@ -236,6 +255,164 @@ export const cardStyles = css`
     max-width: 200px;
     margin: 18px auto 0;
   }
+
+  /* The figure is 200px wide at most, so on any normal column the space
+     beside it is free — the tiles stand there. Narrower than that they drop
+     underneath, two by two. */
+  .stage.with-tiles {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .stage.with-tiles .body-map-wrap {
+    order: -1;
+    grid-column: 1 / -1;
+    margin: 0 auto 10px;
+  }
+  @container (min-width: 440px) {
+    .stage.with-tiles {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 200px) minmax(0, 1fr);
+      gap: 12px;
+    }
+    .stage.with-tiles .body-map-wrap {
+      order: 0;
+      grid-column: 2;
+      margin: 0;
+    }
+    .stage.with-tiles .tiles {
+      justify-content: space-evenly;
+    }
+  }
+  .tiles {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .tile,
+  .notice {
+    position: relative;
+    border: none;
+    background: var(--m3-surface-container-high);
+    color: var(--m3-on-surface);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    outline: none;
+    overflow: hidden;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+    padding: 12px;
+    border-radius: var(--m3-shape-l);
+    transition: border-radius var(--m3-spring-spatial-fast-duration) var(--m3-spring-spatial-fast);
+  }
+  .tile::before,
+  .notice::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--m3-on-surface);
+    opacity: 0;
+    transition: opacity var(--m3-spring-effects-fast-duration) var(--m3-spring-effects-fast);
+  }
+  .tile:hover::before,
+  .tile.hovered::before,
+  .notice:hover::before {
+    opacity: var(--m3-state-hover);
+  }
+  .tile:active::before,
+  .notice:active::before {
+    opacity: var(--m3-state-pressed);
+  }
+  .tile:active {
+    border-radius: var(--m3-shape-xl);
+  }
+  .tile:focus-visible,
+  .notice:focus-visible {
+    outline: 3px solid var(--m3-secondary);
+    outline-offset: -3px;
+  }
+  .tile-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: var(--m3-on-surface-variant);
+  }
+  /* See .leading-icon ha-icon above for why this block exists. */
+  .tile-head ha-icon,
+  .notice ha-icon {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    min-width: 18px;
+    min-height: 18px;
+    --mdc-icon-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    line-height: 0;
+  }
+  .tile-head ha-icon {
+    color: var(--lvl);
+  }
+  .tile.level-unset .tile-head ha-icon {
+    color: var(--m3-primary);
+  }
+  .tile-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tile-value {
+    font-variant-numeric: tabular-nums;
+  }
+  .tile-sub {
+    color: var(--m3-on-surface-variant);
+  }
+  .tile-track {
+    display: block;
+    height: 6px;
+    margin-top: 6px;
+    border-radius: var(--m3-shape-full);
+    background: var(--m3-surface-container-highest);
+    overflow: hidden;
+  }
+  .tile-fill {
+    display: block;
+    height: 100%;
+    border-radius: var(--m3-shape-full);
+    background: var(--lvl);
+    transition: width var(--m3-spring-spatial-default-duration) var(--m3-spring-spatial-default);
+  }
+  .tile.level-unset .tile-fill {
+    background: var(--m3-primary);
+  }
+
+  .notice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: var(--m3-shape-l);
+    background: var(--m3-warning-container);
+    color: var(--m3-on-warning-container);
+  }
+  .notice::before {
+    background: var(--m3-on-warning-container);
+  }
+
   /* Tiny tap targets on an SVG silhouette stop being usable below this
      width — the legend list is the reliable interactive surface at every
      size, so the decorative silhouette just steps aside rather than
@@ -296,10 +473,14 @@ export const cardStyles = css`
      separate it from — it takes the outline role instead, which is the one
      that reads against a neutral fill AND against the card behind it
      (3.86:1 / 3.46:1 on the fill, 5.41:1 / 4.04:1 against the card). */
+  .region-fill.stale {
+    stroke: var(--m3-outline);
+  }
   .region-fill.level-unset {
     stroke: var(--m3-outline);
     cursor: default;
   }
+  .region-fill.stale.hovered,
   .region-fill.hovered,
   .region-fill:focus-visible {
     stroke: var(--m3-on-surface);
@@ -335,6 +516,7 @@ export const cardStyles = css`
      the ink to separate, and in light theme a white ink pass under a pale
      grey stroke on a near-white card left the limb with no discernible edge
      at all (1.29:1). The outline role reads against both. */
+  .limb-outline.stale,
   .limb-outline.level-unset {
     stroke: var(--m3-outline);
   }
@@ -395,9 +577,12 @@ export const cardStyles = css`
   /* An unset pin on an unset limb is the one case the ink plate can't carry
      (1.57:1 dark / 1.29:1 light against a neutral region) — the ring takes
      the outline role, which reads against it at 3.86:1 / 3.46:1. */
+  .badge.stale,
   .badge.level-unset {
     border-color: var(--m3-outline);
     color: var(--m3-on-surface-variant);
+  }
+  .badge.level-unset {
     cursor: default;
   }
   /* See .leading-icon ha-icon above for why this block exists. */
@@ -497,9 +682,9 @@ export const cardStyles = css`
   }
   /* Unlike a silhouette region (which can be "unset" because no entity was
      ever configured for it), every legend row that reaches the DOM has an
-     entity — "unset" here only means its current state is unknown, so the
+     entity — dim here means its current state is unknown, so the
      row stays clickable (more-info still helps diagnose that), just dimmed. */
-  .legend-row.level-unset {
+  .legend-row.dim {
     opacity: 0.55;
   }
   /* A "sub reason" row (visceral fat under body fat, eyesight under sleep,

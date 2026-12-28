@@ -1,8 +1,8 @@
-import { LitElement, html, nothing } from "lit";
+import { LitElement, TemplateResult, html, nothing } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import "./body-stats-card-editor";
 import { cardStyles } from "./card.css";
-import { computeVals, Level, MetricVal } from "./compute";
+import { ComputedBodyStats, computeVals, daysSinceMeasured, Level, MetricVal } from "./compute";
 import { BodyStatsCardConfig, HomeAssistant } from "./types";
 
 const DEFAULT_CONFIG: Partial<BodyStatsCardConfig> = {
@@ -47,6 +47,24 @@ interface LegendRow {
    * without affecting the parent's color (eyes under sleep — see headLevel
    * in compute.ts). */
   sub?: boolean;
+  /** Comes from the scale, so it fades once the last weigh-in is old. */
+  scale?: boolean;
+  /** Left out of the header's verdict: it repeats another row's level. */
+  mirrored?: boolean;
+}
+
+/** One of the readouts standing beside the figure. These are the readings
+ * with no honest place on a body, or that need their number seen without
+ * opening the list. */
+interface Tile {
+  icon: string;
+  label: string;
+  val: MetricVal;
+  sub?: string;
+  entityId?: string;
+  region?: RegionId;
+  /** 0-1, drawn as a bar under the value. */
+  progress?: number;
 }
 
 const CONFIG_ENTITY_KEYS: (keyof BodyStatsCardConfig)[] = [
@@ -62,12 +80,20 @@ const CONFIG_ENTITY_KEYS: (keyof BodyStatsCardConfig)[] = [
   "bmi_entity",
   "water_entity",
   "protein_entity",
+  "sleep_duration_entity",
+  "hrv_entity",
+  "hrv_normal_entity",
+  "resting_hr_normal_entity",
+  "oxygen_entity",
+  "activity_entity",
 ];
 
 /** Only re-renders when one of the entities this card actually reads
  * changes, not on every unrelated hass update elsewhere in the system. */
 function entitySignature(hass: HomeAssistant, config: BodyStatsCardConfig): string {
-  return CONFIG_ENTITY_KEYS.map((key) => {
+  // The age of the last weigh-in moves with the clock, not with a state.
+  const measured = String(daysSinceMeasured(hass, config, Date.now()));
+  return measured + "|" + CONFIG_ENTITY_KEYS.map((key) => {
     const id = config[key];
     if (typeof id !== "string" || id === "") return "";
     const e = hass.states[id];
@@ -134,6 +160,12 @@ export class BodyStatsCard extends LitElement {
       bmi_entity: "sensor.bmi",
       water_entity: "sensor.body_water",
       protein_entity: "sensor.body_protein",
+      sleep_duration_entity: "sensor.time_asleep",
+      hrv_entity: "sensor.heart_rate_variability",
+      hrv_normal_entity: "sensor.heart_rate_variability_normal",
+      resting_hr_normal_entity: "sensor.resting_heart_rate_normal",
+      oxygen_entity: "sensor.blood_oxygen",
+      activity_entity: "sensor.active_minutes_this_week",
     };
   }
 
@@ -247,24 +279,101 @@ export class BodyStatsCard extends LitElement {
    * the ink to separate, and in light theme a white ink under a pale grey
    * stroke on a near-white card left the limb invisible. Unset limbs take
    * the outline role instead. */
-  private _limbOutlineClass(level: Level | null): string {
-    return `limb-outline ${level ? `level-${level}` : "level-unset"}`;
+  private _limbOutlineClass(level: Level | null, stale = false): string {
+    return `limb-outline ${this._levelClass(level, stale)}`;
   }
 
-  private _regionClass(mode: "fill" | "stroke", region: RegionId, level: Level | null): string {
-    const lvl = level ? `level-${level}` : "level-unset";
+  private _levelClass(level: Level | null, stale = false): string {
+    return `${level ? `level-${level}` : "level-unset"}${stale ? " stale" : ""}`;
+  }
+
+  private _regionClass(mode: "fill" | "stroke", region: RegionId, level: Level | null, stale = false): string {
+    const lvl = this._levelClass(level, stale);
     const base = mode === "fill" ? "region region-fill" : "region region-stroke";
     return `${base} ${lvl}${this._hovered === region ? " hovered" : ""}`;
   }
 
-  private _badgeClass(region: RegionId, level: Level | null, sub = false): string {
-    const lvl = level ? `level-${level}` : "level-unset";
+  private _badgeClass(region: RegionId, level: Level | null, sub = false, stale = false): string {
+    const lvl = this._levelClass(level, stale);
     return `badge${sub ? " sub" : ""} ${lvl}${this._hovered === region ? " hovered" : ""}`;
   }
 
-  private _legendRowClass(region: RegionId | undefined, level: Level | null, sub = false): string {
-    const lvl = level ? `level-${level}` : "level-unset";
-    return `legend-row${sub ? " sub" : ""} ${lvl}${region && this._hovered === region ? " hovered" : ""}`;
+  private _legendRowClass(row: LegendRow, stale: boolean): string {
+    const dim = row.val.value == null ? " dim" : "";
+    const hovered = row.region && this._hovered === row.region ? " hovered" : "";
+    return `legend-row${row.sub ? " sub" : ""} ${this._levelClass(row.val.level, stale)}${dim}${hovered}`;
+  }
+
+  private _tiles(c: BodyStatsCardConfig, v: ComputedBodyStats): Tile[] {
+    const tiles: Tile[] = [];
+    if (c.sleep_duration_entity) {
+      tiles.push({
+        icon: "mdi:sleep",
+        label: "Sleep",
+        val: v.sleepDuration,
+        sub: v.sleep.value != null ? `${v.sleep.text} efficient` : undefined,
+        entityId: c.sleep_duration_entity,
+        region: "head",
+      });
+    }
+    if (c.hrv_normal_entity || c.resting_hr_normal_entity) {
+      tiles.push({
+        icon: "mdi:heart-flash",
+        label: "Recovery",
+        val: v.recovery,
+        sub: v.hrv.value != null ? `HRV ${v.hrv.text}` : v.restingHr.value != null ? v.restingHr.text : undefined,
+        entityId: c.hrv_entity ?? c.resting_hr_entity,
+        region: "heart",
+      });
+    }
+    if (c.oxygen_entity) {
+      tiles.push({ icon: "mdi:lungs", label: "Oxygen", val: v.oxygen, sub: "in your blood", entityId: c.oxygen_entity });
+    }
+    if (c.activity_entity) {
+      tiles.push({
+        icon: "mdi:run-fast",
+        label: "Active",
+        val: v.activity,
+        sub: `of ${v.activityGoal} this week`,
+        entityId: c.activity_entity,
+        progress: v.activity.value != null ? Math.min(1, v.activity.value / v.activityGoal) : 0,
+      });
+    }
+    return tiles;
+  }
+
+  private _renderTile(t: Tile): TemplateResult {
+    return html`
+      <button
+        type="button"
+        class="tile ${this._levelClass(t.val.level)}${t.region && this._hovered === t.region ? " hovered" : ""}"
+        @click=${() => this._openMoreInfo(t.entityId)}
+        @mouseenter=${() => this._setHovered(t.region)}
+        @mouseleave=${() => this._setHovered(undefined)}
+      >
+        <span class="tile-head">
+          <ha-icon icon=${t.icon}></ha-icon>
+          <span class="tile-label m3-label-medium">${t.label}</span>
+        </span>
+        <span class="tile-value m3-title-medium-emphasized">${t.val.text}</span>
+        ${t.sub ? html`<span class="tile-sub m3-label-small">${t.sub}</span>` : nothing}
+        ${t.progress != null
+          ? html`<span class="tile-track"><span class="tile-fill" style="width:${(t.progress * 100).toFixed(1)}%"></span></span>`
+          : nothing}
+      </button>
+    `;
+  }
+
+  /** The header's one-line answer to "is anything wrong?". Old scale
+   * figures stay out of it — they have their own notice. */
+  private _verdict(rows: LegendRow[], stale: boolean): string {
+    const judged = rows.filter((r) => r.val.level && !r.mirrored && !(stale && r.scale));
+    if (judged.length === 0) return "Tap a region, or the header for the full list";
+    const watch = judged.filter((r) => r.val.level !== "good").map((r) => r.label);
+    const names = watch.map((n) => (n === "BMI" ? n : n.toLowerCase()));
+    if (names.length === 0) return "All looking good";
+    if (names.length <= 2) return `Keep an eye on ${names.join(" and ")}`;
+    return `${names.length} things to keep an eye on`;
   }
 
   protected render() {
@@ -274,22 +383,31 @@ export class BodyStatsCard extends LitElement {
     const c = this._config;
     const v = computeVals(this._hass, c);
 
+    const hasNormal = Boolean(c.hrv_normal_entity || c.resting_hr_normal_entity);
     const rows: LegendRow[] = ([
       { icon: "mdi:sleep", label: "Sleep efficiency", val: v.sleep, entityId: c.sleep_efficiency_entity, region: "head" },
+      { icon: "mdi:clock-outline", label: "Time asleep", val: v.sleepDuration, entityId: c.sleep_duration_entity, region: "head", sub: true },
       { icon: "mdi:eye-outline", label: "Left eye", val: v.eyesightLeft, entityId: c.eyesight_left_entity, region: "eye-left", sub: true },
       { icon: "mdi:eye-outline", label: "Right eye", val: v.eyesightRight, entityId: c.eyesight_right_entity, region: "eye-right", sub: true },
       { icon: "mdi:heart-pulse", label: "Resting heart rate", val: v.restingHr, entityId: c.resting_hr_entity, region: "heart" },
-      { icon: "mdi:scale-bathroom", label: "Body fat", val: v.bodyFat, entityId: c.body_fat_entity, region: "torso" },
-      { icon: "mdi:chart-donut", label: "Visceral fat", val: v.visceralFat, entityId: c.visceral_fat_entity, region: "visceral", sub: true },
-      { icon: "mdi:arm-flex", label: "Muscle mass", val: v.muscleMass, entityId: c.muscle_mass_entity, region: "arms" },
-      { icon: "mdi:food-drumstick", label: "Protein", val: v.protein, entityId: c.protein_entity, region: "protein", sub: true },
-      { icon: "mdi:bone", label: "Bone mass", val: v.boneMass, entityId: c.bone_mass_entity, region: "legs" },
-      { icon: "mdi:scale-bathroom", label: "Weight", val: v.weight, entityId: c.weight_entity, region: "weight" },
-      { icon: "mdi:human-male-height", label: "BMI", val: v.bmi, entityId: c.bmi_entity, region: "weight", sub: true },
-      { icon: "mdi:water-percent", label: "Body water", val: v.water, entityId: c.water_entity, region: "water" },
+      { icon: "mdi:heart-flash", label: "Recovery", val: v.recovery, entityId: hasNormal ? (c.hrv_entity ?? c.resting_hr_entity) : undefined, region: "heart", sub: true },
+      { icon: "mdi:sine-wave", label: "Heart rate variability", val: v.hrv, entityId: c.hrv_entity, region: "heart", sub: true },
+      { icon: "mdi:lungs", label: "Blood oxygen", val: v.oxygen, entityId: c.oxygen_entity },
+      { icon: "mdi:run-fast", label: "Active this week", val: v.activity, entityId: c.activity_entity },
+      { icon: "mdi:scale-bathroom", label: "Body fat", val: v.bodyFat, entityId: c.body_fat_entity, region: "torso", scale: true },
+      { icon: "mdi:chart-donut", label: "Visceral fat", val: v.visceralFat, entityId: c.visceral_fat_entity, region: "visceral", sub: true, scale: true },
+      { icon: "mdi:arm-flex", label: "Muscle mass", val: v.muscleMass, entityId: c.muscle_mass_entity, region: "arms", scale: true },
+      { icon: "mdi:food-drumstick", label: "Protein", val: v.protein, entityId: c.protein_entity, region: "protein", sub: true, scale: true },
+      { icon: "mdi:bone", label: "Bone mass", val: v.boneMass, entityId: c.bone_mass_entity, region: "legs", scale: true },
+      { icon: "mdi:scale-bathroom", label: "Weight", val: v.weight, entityId: c.weight_entity, region: "weight", scale: true, mirrored: true },
+      { icon: "mdi:human-male-height", label: "BMI", val: v.bmi, entityId: c.bmi_entity, region: "weight", sub: true, scale: true },
+      { icon: "mdi:water-percent", label: "Body water", val: v.water, entityId: c.water_entity, region: "water", scale: true },
     ] as LegendRow[]).filter((row) => row.entityId);
 
     const hasAny = rows.length > 0;
+    const stale = v.stale;
+    const tiles = this._tiles(c, v);
+    const half = Math.ceil(tiles.length / 2);
     const hasWeightChip = Boolean(c.weight_entity || c.bmi_entity);
     const weightPrimaryEntity = c.weight_entity ?? c.bmi_entity;
 
@@ -309,13 +427,13 @@ export class BodyStatsCard extends LitElement {
             <div class="title-text">
               <div class="name m3-title-medium-emphasized">${c.title || "Body Stats"}</div>
               <div class="supporting m3-body-small">
-                ${hasAny ? "Tap a region, or the header for the full list" : "No entities configured yet"}
+                ${hasAny ? this._verdict(rows, stale) : "No entities configured yet"}
               </div>
             </div>
             ${hasWeightChip
               ? html`
                   <button
-                    class="weight-chip ${v.weightLevel ? `level-${v.weightLevel}` : "level-unset"}${this._hovered === "weight" ? " hovered" : ""}"
+                    class="weight-chip ${this._levelClass(v.weightLevel, stale)}${this._hovered === "weight" ? " hovered" : ""}"
                     type="button"
                     aria-label="Weight ${v.weight.text}, BMI ${v.bmi.text}"
                     @click=${(e: Event) => {
@@ -336,6 +454,8 @@ export class BodyStatsCard extends LitElement {
 
           ${hasAny
             ? html`
+                <div class="stage${tiles.length > 0 ? " with-tiles" : ""}">
+                ${tiles.length > 0 ? html`<div class="tiles">${tiles.slice(0, half).map((t) => this._renderTile(t))}</div>` : nothing}
                 <div class="body-map-wrap">
                   <svg class="silhouette" viewBox="0 0 240 400" role="img" aria-label="Body stats overview">
                     <!-- Neck: connective tissue only, never colored. -->
@@ -359,15 +479,15 @@ export class BodyStatsCard extends LitElement {
                          keeps the native focus rectangle from showing up in
                          its place. -->
                     <path
-                      class=${this._limbOutlineClass(v.boneMass.level)}
+                      class=${this._limbOutlineClass(v.boneMass.level, stale)}
                       d="M 96,230 C 90,262 88,306 90,348 C 91,366 93,380 95,390"
                     ></path>
                     <path
-                      class=${this._limbOutlineClass(v.boneMass.level)}
+                      class=${this._limbOutlineClass(v.boneMass.level, stale)}
                       d="M 144,230 C 150,262 152,306 150,348 C 149,366 147,380 145,390"
                     ></path>
                     <path
-                      class=${this._regionClass("stroke", "legs", v.boneMass.level)}
+                      class=${this._regionClass("stroke", "legs", v.boneMass.level, stale)}
                       role=${c.bone_mass_entity ? "button" : nothing}
                       tabindex=${c.bone_mass_entity ? "0" : nothing}
                       aria-label="Bone mass: ${v.boneMass.text}"
@@ -378,7 +498,7 @@ export class BodyStatsCard extends LitElement {
                       d="M 96,230 C 90,262 88,306 90,348 C 91,366 93,380 95,390"
                     ></path>
                     <path
-                      class=${this._regionClass("stroke", "legs", v.boneMass.level)}
+                      class=${this._regionClass("stroke", "legs", v.boneMass.level, stale)}
                       aria-hidden="true"
                       @click=${() => this._openMoreInfo(c.bone_mass_entity)}
                       @mouseenter=${() => this._setHovered("legs")}
@@ -391,15 +511,15 @@ export class BodyStatsCard extends LitElement {
                          entity, mirrored, only the first arm is in the tab
                          order. -->
                     <path
-                      class=${this._limbOutlineClass(v.muscleMass.level)}
+                      class=${this._limbOutlineClass(v.muscleMass.level, stale)}
                       d="M 78,100 C 56,110 44,134 42,170 C 41,192 44,212 51,228"
                     ></path>
                     <path
-                      class=${this._limbOutlineClass(v.muscleMass.level)}
+                      class=${this._limbOutlineClass(v.muscleMass.level, stale)}
                       d="M 162,100 C 184,110 196,134 198,170 C 199,192 196,212 189,228"
                     ></path>
                     <path
-                      class=${this._regionClass("stroke", "arms", v.armsLevel)}
+                      class=${this._regionClass("stroke", "arms", v.armsLevel, stale)}
                       role=${c.muscle_mass_entity ? "button" : nothing}
                       tabindex=${c.muscle_mass_entity ? "0" : nothing}
                       aria-label="Muscle mass: ${v.muscleMass.text}, protein ${v.protein.text}"
@@ -410,7 +530,7 @@ export class BodyStatsCard extends LitElement {
                       d="M 78,100 C 56,110 44,134 42,170 C 41,192 44,212 51,228"
                     ></path>
                     <path
-                      class=${this._regionClass("stroke", "arms", v.armsLevel)}
+                      class=${this._regionClass("stroke", "arms", v.armsLevel, stale)}
                       aria-hidden="true"
                       @click=${() => this._openMoreInfo(c.muscle_mass_entity)}
                       @mouseenter=${() => this._setHovered("arms")}
@@ -421,7 +541,7 @@ export class BodyStatsCard extends LitElement {
                     <!-- Torso: one continuous shoulders-to-hips panel, body
                          fat's the single biggest driver of how this reads. -->
                     <path
-                      class=${this._regionClass("fill", "torso", v.torsoLevel)}
+                      class=${this._regionClass("fill", "torso", v.torsoLevel, stale)}
                       role=${c.body_fat_entity ? "button" : nothing}
                       tabindex=${c.body_fat_entity ? "0" : nothing}
                       aria-label="Body fat: ${v.bodyFat.text}, visceral fat ${v.visceralFat.text}"
@@ -518,7 +638,7 @@ export class BodyStatsCard extends LitElement {
                        detail of the region it's sitting on rather than its
                        own body part. -->
                   <div
-                    class=${this._badgeClass("visceral", v.visceralFat.level, true)}
+                    class=${this._badgeClass("visceral", v.visceralFat.level, true, stale)}
                     style="left:50%;top:48%"
                     role=${c.visceral_fat_entity ? "button" : nothing}
                     tabindex=${c.visceral_fat_entity ? "0" : nothing}
@@ -543,7 +663,7 @@ export class BodyStatsCard extends LitElement {
                        not because hydration has an anatomical link to the
                        arm, so it deliberately doesn't feed into armsLevel. -->
                   <div
-                    class=${this._badgeClass("water", v.water.level, true)}
+                    class=${this._badgeClass("water", v.water.level, true, stale)}
                     style="left:17.5%;top:42.5%"
                     role=${c.water_entity ? "button" : nothing}
                     tabindex=${c.water_entity ? "0" : nothing}
@@ -557,7 +677,7 @@ export class BodyStatsCard extends LitElement {
                   </div>
 
                   <div
-                    class=${this._badgeClass("protein", v.protein.level, true)}
+                    class=${this._badgeClass("protein", v.protein.level, true, stale)}
                     style="left:82.5%;top:42.5%"
                     role=${c.protein_entity ? "button" : nothing}
                     tabindex=${c.protein_entity ? "0" : nothing}
@@ -570,6 +690,20 @@ export class BodyStatsCard extends LitElement {
                     <ha-icon icon="mdi:food-drumstick"></ha-icon>
                   </div>
                 </div>
+                ${tiles.length > half ? html`<div class="tiles">${tiles.slice(half).map((t) => this._renderTile(t))}</div>` : nothing}
+                </div>
+                ${stale
+                  ? html`
+                      <button
+                        type="button"
+                        class="notice"
+                        @click=${() => this._openMoreInfo(c.last_measured_entity)}
+                      >
+                        <ha-icon icon="mdi:scale-bathroom"></ha-icon>
+                        <span class="m3-body-medium">Last weighed ${v.measuredDaysAgo} ${v.measuredDaysAgo === 1 ? "day" : "days"} ago</span>
+                      </button>
+                    `
+                  : nothing}
               `
             : html`<div class="empty m3-body-medium">Add entities in the card editor to light this up.</div>`}
 
@@ -581,12 +715,12 @@ export class BodyStatsCard extends LitElement {
                       (row) => html`
                         <button
                           type="button"
-                          class=${this._legendRowClass(row.region, row.val.level, row.sub)}
+                          class=${this._legendRowClass(row, stale && row.scale === true)}
                           @click=${() => this._openMoreInfo(row.entityId)}
                           @mouseenter=${() => this._setHovered(row.region)}
                           @mouseleave=${() => this._setHovered(undefined)}
                         >
-                          <span class="legend-dot ${row.val.level ? `level-${row.val.level}` : "level-unset"}"></span>
+                          <span class="legend-dot"></span>
                           <ha-icon class="legend-icon" icon=${row.icon}></ha-icon>
                           <span class="legend-label m3-body-medium">${row.label}</span>
                           <span class="legend-value m3-title-small-emphasized">${row.val.text}</span>

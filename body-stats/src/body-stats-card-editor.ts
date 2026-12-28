@@ -1,6 +1,7 @@
 import { LitElement, TemplateResult, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { editorStyles } from "./editor.css";
+import { DEFAULT_ACTIVITY_GOAL, DEFAULT_STALE_AFTER_DAYS } from "./compute";
 import { BodyStatsCardConfig, HomeAssistant } from "./types";
 
 /** Every key the form owns. Anything else in the config is carried through
@@ -21,6 +22,15 @@ const EDITED_KEYS = [
   "sleep_efficiency_entity",
   "eyesight_left_entity",
   "eyesight_right_entity",
+  "last_measured_entity",
+  "stale_after_days",
+  "sleep_duration_entity",
+  "hrv_entity",
+  "hrv_normal_entity",
+  "resting_hr_normal_entity",
+  "oxygen_entity",
+  "activity_entity",
+  "activity_goal",
 ] as const;
 
 type EditableKey = (typeof EDITED_KEYS)[number];
@@ -62,6 +72,15 @@ const LABELS: Record<string, string> = {
   sleep_efficiency_entity: "Sleep efficiency %",
   eyesight_left_entity: "Left eye",
   eyesight_right_entity: "Right eye",
+  last_measured_entity: "Last weighed",
+  stale_after_days: "Fade after (days)",
+  sleep_duration_entity: "Time asleep",
+  hrv_entity: "Heart rate variability",
+  hrv_normal_entity: "Your usual heart rate variability",
+  resting_hr_normal_entity: "Your usual resting heart rate",
+  oxygen_entity: "Blood oxygen %",
+  activity_entity: "Active minutes this week",
+  activity_goal: "Weekly goal (minutes)",
 };
 
 const EYE_HELPER =
@@ -84,6 +103,16 @@ const HELPERS: Record<string, string> = {
   sleep_efficiency_entity: "Colours the head.",
   eyesight_left_entity: EYE_HELPER,
   eyesight_right_entity: EYE_HELPER,
+  last_measured_entity:
+    "A timestamp sensor, or a bodymiscale entity. When the last weigh-in gets old, everything from the scale fades and the card says how long ago it was.",
+  sleep_duration_entity:
+    "A tile beside the body, and the head's second opinion. Under two hours counts as a night still syncing, not a bad one.",
+  hrv_entity: "Judged only against your own usual figure, through the Recovery tile.",
+  hrv_normal_entity:
+    "A rolling average, such as a Statistics helper over 10 days. This or your usual resting heart rate is what makes the Recovery tile appear.",
+  resting_hr_normal_entity: "Same idea: 4 bpm or more above it counts against recovery.",
+  oxygen_entity: "A tile beside the body.",
+  activity_entity: "A tile with a progress bar. A running total that resets each week.",
   sex: "Sharpens the researched bands for body fat, muscle mass, bone mass and body water, which genuinely differ by sex. Leave unset for a blended unisex band on all four.",
   age: "Sharpens the muscle-mass band alone, from an all-ages envelope down to the exact age bracket. Leave unset to keep the envelope.",
 };
@@ -105,7 +134,23 @@ const SCALE_FIELDS: EditableKey[] = [
   "protein_entity",
 ];
 
-const WEARABLE_FIELDS: EditableKey[] = ["resting_hr_entity", "sleep_efficiency_entity"];
+const WEARABLE_FIELDS: EditableKey[] = [
+  "resting_hr_entity",
+  "resting_hr_normal_entity",
+  "hrv_entity",
+  "hrv_normal_entity",
+  "sleep_efficiency_entity",
+  "sleep_duration_entity",
+  "oxygen_entity",
+  "activity_entity",
+];
+
+/** Shown in the form, but never written to the YAML while they still equal
+ * the card's own default. */
+const DEFAULTS: Partial<Record<EditableKey, unknown>> = {
+  activity_goal: DEFAULT_ACTIVITY_GOAL,
+  stale_after_days: DEFAULT_STALE_AFTER_DAYS,
+};
 const EYE_FIELDS: EditableKey[] = ["eyesight_left_entity", "eyesight_right_entity"];
 
 /**
@@ -121,17 +166,25 @@ const SECTIONS: Section[] = [
     key: "scale",
     title: "Smart scale",
     hint: "The eight body-composition figures. Anything left blank is simply not drawn — the body renders fine with a partial set.",
-    fields: SCALE_FIELDS,
-    entityFields: SCALE_FIELDS,
-    schema: SCALE_FIELDS.map((name) => ({ name, selector: metric })),
+    fields: [...SCALE_FIELDS, "last_measured_entity", "stale_after_days"],
+    entityFields: [...SCALE_FIELDS, "last_measured_entity"],
+    schema: [
+      ...SCALE_FIELDS.map((name) => ({ name, selector: metric })),
+      // No domain filter: bodymiscale keeps this on its own domain.
+      { name: "last_measured_entity", selector: { entity: {} } },
+      { name: "stale_after_days", selector: { number: { min: 1, max: 365, mode: "box" } } },
+    ],
     summary: (config) => wiredSummary(config, SCALE_FIELDS),
   },
   {
     key: "wearable",
     title: "Wearable",
-    fields: WEARABLE_FIELDS,
+    fields: [...WEARABLE_FIELDS, "activity_goal"],
     entityFields: WEARABLE_FIELDS,
-    schema: WEARABLE_FIELDS.map((name) => ({ name, selector: metric })),
+    schema: [
+      ...WEARABLE_FIELDS.map((name) => ({ name, selector: metric })),
+      { name: "activity_goal", selector: { number: { min: 1, max: 2000, mode: "box" } } },
+    ],
     summary: (config) => wiredSummary(config, WEARABLE_FIELDS),
   },
   {
@@ -205,7 +258,7 @@ export class BodyStatsCardEditor extends LitElement {
     const config = this._config;
     const data: FormData = {};
     if (!config) return data;
-    for (const key of fields) data[key] = config[key];
+    for (const key of fields) data[key] = config[key] ?? DEFAULTS[key];
     return data;
   }
 
@@ -226,6 +279,7 @@ export class BodyStatsCardEditor extends LitElement {
         raw === undefined ||
         raw === null ||
         raw === "" ||
+        raw === DEFAULTS[key] ||
         (typeof raw === "number" && !Number.isFinite(raw));
       if (empty) delete next[key];
       else next[key] = raw;

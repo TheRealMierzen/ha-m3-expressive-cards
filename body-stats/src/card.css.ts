@@ -365,7 +365,8 @@ export const cardStyles = css`
   .tile:active {
     transform: scale(0.96);
   }
-  .tile-icon {
+  .tile-icon,
+  .cell-icon {
     color: var(--m3-primary);
   }
   .tile-value {
@@ -390,6 +391,8 @@ export const cardStyles = css`
   .tile.level-bad .tile-icon,
   .tile.level-ok .tile-value,
   .tile.level-bad .tile-value,
+  .cell.level-ok .cell-icon,
+  .cell.level-bad .cell-icon,
   .cell.level-ok .cell-value,
   .cell.level-bad .cell-value {
     color: var(--lvl);
@@ -404,7 +407,9 @@ export const cardStyles = css`
     color: var(--m3-on-surface-variant);
   }
   .tile.missing .tile-icon,
-  .tile.stale .tile-icon {
+  .cell.missing .cell-icon,
+  .tile.stale .tile-icon,
+  .cell.stale .cell-icon {
     color: var(--m3-outline);
   }
 
@@ -420,74 +425,179 @@ export const cardStyles = css`
 
   /* ------------------------------------------------------------ the rest */
 
-  /* The wrapper exists so the folded body, which is zero tall but still a
-     flex item, does not cost the card a gap under the row that opens it. */
-  .more-block {
+  /* The tiles and the list share a wrapper so the folded list, which is zero
+     tall but still a flex item, does not cost the card a gap. */
+  .readings {
     display: flex;
     flex-direction: column;
     min-width: 0;
   }
+  /* In the corner under the readings, so it rides down as they open. The
+     negative margin takes back the part of the 48px target below the pill. */
   .more {
+    align-self: flex-end;
+    margin-bottom: -8px;
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 48px;
-    padding: 0 16px;
+    justify-content: flex-end;
+    min-width: 48px;
+    height: 48px;
+    padding: 0;
+    background: none;
+    color: var(--m3-on-surface-variant);
+  }
+  .more::before {
+    display: none;
+  }
+  .more:focus-visible {
+    outline: none;
+  }
+  .pill {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 52px;
+    height: 32px;
+    padding: 0 12px;
+    box-sizing: border-box;
     border-radius: var(--m3-shape-l);
     background: var(--m3-surface-container-high);
-    color: var(--m3-on-surface-variant);
+    overflow: hidden;
     transition: border-radius var(--m3-spring-spatial-fast-duration) var(--m3-spring-spatial-fast);
   }
-  .more:active {
-    border-radius: var(--m3-shape-xl);
+  .pill::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    opacity: 0;
+    transition: opacity var(--m3-spring-effects-fast-duration) var(--m3-spring-effects-fast);
   }
-  /* Everything behind it is healthy, and the row says so without being
+  .more:hover .pill::before {
+    opacity: var(--m3-state-hover);
+  }
+  .more:focus-visible .pill {
+    outline: 3px solid var(--m3-secondary);
+    outline-offset: -3px;
+  }
+  .more.open .pill,
+  .more:active .pill {
+    border-radius: var(--m3-shape-s);
+  }
+  /* Everything behind it is healthy, and the pill says so without being
      opened. */
-  .more.all-good {
+  .more.all-good .pill {
     background: color-mix(in srgb, var(--m3-success) 14%, var(--m3-surface-container-low));
     color: var(--m3-success);
   }
-  .chevron {
-    transition: transform var(--m3-spring-spatial-default-duration) var(--m3-spring-spatial-default);
+  /* The count and the arrow share one spot, and swap by passing through it. */
+  .pill .count,
+  .pill .chevron {
+    grid-area: 1 / 1;
+    transition:
+      opacity var(--m3-spring-effects-fast-duration) var(--m3-spring-effects-fast),
+      transform var(--m3-spring-spatial-default-duration) var(--m3-spring-spatial-default);
   }
-  .chevron.open {
-    transform: rotate(180deg);
+  .pill .count {
+    font-variant-numeric: tabular-nums;
+  }
+  .more.open .count {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  .more:not(.open) .chevron {
+    opacity: 0;
+    transform: translateY(16px) rotate(180deg);
   }
 
   /* The animated wrapper itself carries no spacing of its own — .rest
      carries the margin — so a collapsed (max-height:0) body truly renders
      nothing. A spring's overshoot on max-height would be invisible anyway,
-     so this takes the emphasized easing instead. */
+     so this takes the emphasized easing instead. Visibility goes last on the
+     way shut, and keeps the folded rows out of the tab order. */
   .rest-wrap {
     overflow: hidden;
-    transition: max-height var(--m3-spring-spatial-slow-duration) var(--m3-ease-emphasized);
+    visibility: hidden;
+    transition:
+      max-height var(--m3-spring-spatial-default-duration) var(--m3-ease-emphasized),
+      visibility 0s var(--m3-spring-spatial-default-duration);
   }
+  .rest-wrap.open {
+    visibility: visible;
+    transition:
+      max-height var(--m3-spring-spatial-slow-duration) var(--m3-ease-emphasized),
+      visibility 0s;
+  }
+  /* With no tiles above it the card's own gap is enough. */
+  .rest-wrap:first-child .rest {
+    margin-top: 0;
+  }
+  /* The M3 Expressive segmented list: a surface per row, 2px apart, square
+     where they meet and round on the outside, like the tiles above. A list
+     and not more tiles, because this is the reference under what the card
+     leads with, and names and numbers each get one edge to line up on. */
   .rest {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 3px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
     margin-top: 8px;
     border-radius: var(--m3-shape-l-increased);
     overflow: hidden;
   }
   .cell {
-    flex: 1 1 104px;
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
+    gap: 12px;
     min-width: 0;
-    padding: 10px 12px;
+    min-height: 48px;
+    padding: 8px 14px;
     border-radius: var(--m3-shape-xs);
     background: var(--m3-surface-container-high);
     color: var(--m3-on-surface);
     text-align: left;
+    opacity: 0;
+    transform: translateY(-12px) scale(0.96);
+    transition:
+      border-radius var(--m3-spring-spatial-fast-duration) var(--m3-spring-spatial-fast),
+      opacity var(--m3-spring-effects-fast-duration) var(--m3-spring-effects-fast),
+      transform var(--m3-spring-spatial-default-duration) var(--m3-spring-spatial-default);
+  }
+  /* Opening, the rows land one after the other; shut, they all go at once. */
+  .open .cell {
+    --wait: calc(var(--m3-spring-spatial-fast-duration) * 0.08 * var(--i, 0));
+    opacity: 1;
+    transform: none;
+    transition-delay: 0s, var(--wait), var(--wait);
+  }
+  .cell:hover {
+    border-radius: var(--m3-shape-m);
+  }
+  .cell:focus-visible,
+  .cell:active {
+    border-radius: var(--m3-shape-l);
+  }
+  .cell-icon {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+    min-height: 20px;
+    --mdc-icon-size: 20px;
+  }
+  @container (min-width: 440px) {
+    .rest {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* An odd one out takes the whole last row rather than leaving a hole. */
+    .cell:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+  .cell-label {
+    flex: 1;
+    min-width: 0;
   }
   .cell-value {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex-shrink: 0;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }

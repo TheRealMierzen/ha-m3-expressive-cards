@@ -20,7 +20,7 @@ that cost real time to find. Don't restate CONTRIBUTING.md rules here; link to t
 | `schedule-timeline-card` | **Migrated** | The second data-colour card: M3 chrome over a categorical lane palette kept in `palette.ts`. M3 filter chips with real selected/deselected states. |
 | `activity-heatmap` | **Migrated** | Chrome on M3, data colour deliberately outside it. Tooltip on inverse-surface. |
 | `gym-tracker` | **Migrated** | House-neutral surfaces under an unrelated accent hue. Extended semantic colour as an ordered scale (success/warning/error) aliased behind one host attribute; determinate circular progress with an active/gap/track split. |
-| `body-stats` | **Migrated** | A triage layout: a verdict headline, a card per out-of-range reading (level tint, three-zone range bar with a marker), a segmented row of pinned tiles, and one row that unfolds the rest. Copy it for semantic colour as a *wash* under text in that same colour. |
+| `body-stats` | **Migrated** | A triage layout: a verdict headline, a card per out-of-range reading (level tint, three-zone range bar with a marker), a segmented row of pinned tiles, and a corner count that unfolds the rest as a segmented list. Copy it for semantic colour as a *wash* under text in that same colour. |
 | `smart-irrigation` | **Migrated** | A *diverging* gauge with a marked zero: one bespoke SVG-free vessel whose two directions carry an extended semantic role (`dry`) against the water accent, deliberately at 1.00:1 luminance because direction, texture and text carry the distinction instead of hue. Wave mask reused at a second scale as a water surface. Per-item collapsibles keyed by entity id. |
 
 Copy from whichever migrated card is closer in shape: one accent driven by

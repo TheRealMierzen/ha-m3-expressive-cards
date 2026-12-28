@@ -238,11 +238,14 @@ export class BodyStatsCard extends LitElement {
     };
     const onDone = (e: TransitionEvent): void => {
       if (e.target !== el || e.propertyName !== "max-height") return;
-      const settled = e.type === "transitionend";
+      // A cancel can be the run before this one, reported late: events are
+      // queued, and by then the listener here is this run's. If something is
+      // still moving, this run is not over.
+      const moving = el.getAnimations().some((a) => (a as CSSTransition).transitionProperty === "max-height");
+      if (e.type === "transitioncancel" && moving) return;
       cleanup();
-      // Only a run that reached its end releases the clamp, so an open
-      // section can grow with its content afterwards.
-      if (open && settled) el.style.maxHeight = "none";
+      // Release the clamp, so an open section can grow with its content.
+      if (open) el.style.maxHeight = "none";
     };
     el.addEventListener("transitionend", onDone);
     el.addEventListener("transitioncancel", onDone);
@@ -276,13 +279,14 @@ export class BodyStatsCard extends LitElement {
 
   /** The reading's change against its own past: an arrow and a number,
    * tinted only when the move was towards or away from healthy. */
-  private _renderChange(reading: Reading, trend: Trend | undefined, spelled: boolean): TemplateResult | typeof nothing {
+  private _renderChange(reading: Reading, trend: Trend | undefined, spelled: boolean, steady = true): TemplateResult | typeof nothing {
     if (reading.note) return html`<span class="change m3-label-small">${reading.note}</span>`;
     const delta = trend?.delta;
     if (delta == null || reading.window == null || reading.stale) return nothing;
     const against = reading.window === 7 ? "the average of the last 7 days" : "30 days ago";
     const size = reading.change(Math.abs(delta));
     if (size === "") {
+      if (!steady) return nothing;
       return html`<span class="change m3-label-small" title="No change against ${against}">Steady</span>`;
     }
     const up = delta > 0;
@@ -360,17 +364,41 @@ export class BodyStatsCard extends LitElement {
     `;
   }
 
-  private _renderCell(reading: Reading, trend: Trend | undefined): TemplateResult {
+  /** The corner control for the readings kept out of sight: how many there
+   * are, or the way back once they are open. The button is the 48px touch
+   * target and the pill inside it is what shows. */
+  private _renderMore(count: number, inRange: boolean): TemplateResult {
+    const what = `${count} more ${count === 1 ? "reading" : "readings"}`;
+    return html`
+      <button
+        type="button"
+        class="more ${this._expanded ? "open" : ""} ${inRange ? "all-good" : ""}"
+        aria-expanded=${this._expanded ? "true" : "false"}
+        aria-label="${this._expanded ? "Hide" : "Show"} ${what}"
+        title="${this._expanded ? "Hide" : "Show"} ${what}"
+        @click=${() => this._toggleRest()}
+      >
+        <span class="pill">
+          <span class="count m3-label-large">+${count}</span>
+          <ha-icon class="chevron" icon="mdi:chevron-up"></ha-icon>
+        </span>
+      </button>
+    `;
+  }
+
+  private _renderCell(reading: Reading, trend: Trend | undefined, index: number): TemplateResult {
     return html`
       <button
         type="button"
         class="cell ${this._levelClass(reading)}"
+        style="--i:${index}"
         aria-label="${reading.label}: ${reading.val.text}"
         @click=${() => this._openMoreInfo(reading.entityId)}
       >
-        <span class="cell-label m3-label-small">${reading.label}</span>
-        <span class="cell-value m3-title-medium-emphasized">${reading.val.text}</span>
-        ${this._renderChange(reading, trend, false)}
+        <ha-icon class="cell-icon" icon=${reading.icon}></ha-icon>
+        <span class="cell-label m3-body-medium">${reading.label}</span>
+        ${this._renderChange(reading, trend, false, false)}
+        <span class="cell-value m3-title-small-emphasized">${reading.val.text}</span>
       </button>
     `;
   }
@@ -451,30 +479,24 @@ export class BodyStatsCard extends LitElement {
               `
             : nothing}
 
-          ${pinned.length > 0
+          ${pinned.length > 0 || rest.length > 0
             ? html`
-                <div class="tiles" style="--tiles:${pinned.length}">
-                  ${pinned.map((r) => this._renderTile(r, trends.get(r.key)))}
-                </div>
-              `
-            : nothing}
-
-          ${rest.length > 0
-            ? html`
-                <div class="more-block">
-                <button
-                  type="button"
-                  class="more ${restInRange ? "all-good" : ""}"
-                  aria-expanded=${this._expanded ? "true" : "false"}
-                  @click=${() => this._toggleRest()}
-                >
-                  ${restInRange ? html`<ha-icon icon="mdi:check"></ha-icon>` : nothing}
-                  <span class="m3-label-large">${rest.length} more ${restInRange ? "in range" : rest.length === 1 ? "reading" : "readings"}</span>
-                  <ha-icon class="chevron ${this._expanded ? "open" : ""}" icon="mdi:chevron-down"></ha-icon>
-                </button>
-                <div class="rest-wrap" data-ref="rest-body" style="max-height:0">
-                  <div class="rest">${rest.map((r) => this._renderCell(r, trends.get(r.key)))}</div>
-                </div>
+                <div class="readings">
+                  ${pinned.length > 0
+                    ? html`
+                        <div class="tiles" style="--tiles:${pinned.length}">
+                          ${pinned.map((r) => this._renderTile(r, trends.get(r.key)))}
+                        </div>
+                      `
+                    : nothing}
+                  ${rest.length > 0
+                    ? html`
+                        <div class="rest-wrap ${this._expanded ? "open" : ""}" data-ref="rest-body" style="max-height:0">
+                          <div class="rest">${rest.map((r, i) => this._renderCell(r, trends.get(r.key), i))}</div>
+                        </div>
+                        ${this._renderMore(rest.length, restInRange)}
+                      `
+                    : nothing}
                 </div>
               `
             : nothing}

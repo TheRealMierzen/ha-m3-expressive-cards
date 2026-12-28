@@ -10,8 +10,19 @@ not what changed in the source.
 
 ## [Unreleased]
 
+### Changed
+
+- **Body Stats: the opened readings are a list.** An icon, the name and the
+  number on one line each, in two columns where there is room, instead of a
+  grid of small tiles.
+- **Body Stats: a small "+10" in the bottom corner opens them**, in place of the
+  full-width button. It turns into an arrow while the list is open, and the
+  rows land one after the other.
+
 ### Fixed
 
+- **Body Stats: the opened list could be cut off** after opening and closing it
+  quickly and then resizing the card.
 - **Body Stats: the change shown for sleep is measured against real nights.**
   A wearable reports a half-finished night until the full one syncs, and those
   hours were averaged in, so sleep could read "up 2 h" after an ordinary

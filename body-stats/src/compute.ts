@@ -22,51 +22,57 @@ export interface MetricVal {
    * or unavailable. */
   text: string;
   /** null when there's no value to judge (entity not configured, or its
-   * state is unknown/unavailable) — the region/badge renders neutral. */
+   * state is unknown/unavailable) — the reading renders neutral. */
   level: Level | null;
 }
 
 const NO_VALUE: MetricVal = { value: null, text: "—", level: null };
 
-/** Picks the more concerning of two levels — bad beats ok beats good beats
- * unset — so a region driven by a primary metric plus a "sub reason" (torso:
- * body fat + visceral fat; header: weight + BMI) reads as "needs attention"
- * if either input does, rather than averaging two numbers that don't share
- * a scale. Eyesight is drawn on the head but deliberately excluded from
- * this pattern — see headLevel below. */
-export function worstOf(...levels: Array<Level | null>): Level | null {
-  const present = levels.filter((l): l is Level => l != null);
-  if (present.length === 0) return null;
-  if (present.includes("bad")) return "bad";
-  if (present.includes("ok")) return "ok";
-  return "good";
+/** Where a reading is healthy, and where it is merely borderline. Good is
+ * goodMin..goodMax; ok is whatever of okMin..okMax lies outside that; the rest
+ * is bad. A side with no limit is an infinity, so "7 hours or more" and "9 or
+ * under" are the same shape as a two-sided band like BMI. The card draws its
+ * range bars and its "healthy is" hints from this, so a verdict and the
+ * explanation beside it cannot disagree. */
+export interface Band {
+  goodMin: number;
+  goodMax: number;
+  okMin: number;
+  okMax: number;
 }
 
-function higherBetter(value: number, badBelow: number, goodAtOrAbove: number): Level {
-  if (value < badBelow) return "bad";
-  if (value < goodAtOrAbove) return "ok";
-  return "good";
+export function levelInBand(value: number, band: Band): Level {
+  if (value >= band.goodMin && value <= band.goodMax) return "good";
+  if (value >= band.okMin && value <= band.okMax) return "ok";
+  return "bad";
 }
 
-function lowerBetter(value: number, goodAtOrBelow: number, badAbove: number): Level {
-  if (value > badAbove) return "bad";
-  if (value > goodAtOrBelow) return "ok";
-  return "good";
+/** How far outside the healthy band a value sits; 0 anywhere inside it. */
+export function distanceFromGood(value: number, band: Band): number {
+  if (value < band.goodMin) return band.goodMin - value;
+  if (value > band.goodMax) return value - band.goodMax;
+  return 0;
+}
+
+function higherBetter(badBelow: number, goodAtOrAbove: number): Band {
+  return { goodMin: goodAtOrAbove, goodMax: Infinity, okMin: badBelow, okMax: Infinity };
+}
+
+function lowerBetter(goodAtOrBelow: number, badAbove: number): Band {
+  return { goodMin: -Infinity, goodMax: goodAtOrBelow, okMin: -Infinity, okMax: badAbove };
 }
 
 /** For metrics with a healthy target band on both sides (BMI, body fat %,
  * body water %) rather than a simple "more/less is better" direction. */
-function bandLevel(value: number, goodMin: number, goodMax: number, okMin: number, okMax: number): Level {
-  if (value >= goodMin && value <= goodMax) return "good";
-  if (value >= okMin && value <= okMax) return "ok";
-  return "bad";
+function twoSided(goodMin: number, goodMax: number, okMin: number, okMax: number): Band {
+  return { goodMin, goodMax, okMin, okMax };
 }
 
-function metric(hass: HomeAssistant, entityId: string | undefined, format: (v: number) => string, level: (v: number) => Level): MetricVal {
+function metric(hass: HomeAssistant, entityId: string | undefined, format: (v: number) => string, band: Band | null): MetricVal {
   if (!entityId) return NO_VALUE;
   const value = toNumber(hass.states[entityId]?.state);
   if (value == null) return NO_VALUE;
-  return { value, text: format(value), level: level(value) };
+  return { value, text: format(value), level: band ? levelInBand(value, band) : null };
 }
 
 const pct = (v: number) => `${v.toFixed(v % 1 === 0 ? 0 : 1)}%`;
@@ -101,18 +107,14 @@ const kg = (v: number) => `${v.toFixed(1)} kg`;
  * literature on insomnia treatment (CBT-I sleep-efficiency criterion),
  * e.g. https://en.wikipedia.org/wiki/Sleep_efficiency and the clinical
  * consensus summarized at https://ubiehealth.com/doctors-note/sleep-efficiency-measure-nighttime-rest-quality-7332e4 */
-function sleepEfficiencyLevel(v: number): Level {
-  return higherBetter(v, 75, 85);
-}
+const SLEEP_EFFICIENCY_BAND = higherBetter(75, 85);
 
 /** Eyesight: standard Snellen denominator (20 for 20/20), lower is
  * better. WHO's mild-visual-impairment category starts at "worse than
  * 20/40" — see https://www.cedc.tools/WHOcategories.html — so 20/40 is
  * the natural "still fine without correction for most purposes" ceiling,
  * matching the good/ok/bad split below almost exactly. */
-function eyesightLevel(v: number): Level {
-  return lowerBetter(v, 20, 40);
-}
+const EYESIGHT_BAND = lowerBetter(20, 40);
 
 /** Resting heart rate: AHA's clinical "normal" range is a blunt 60-100bpm
  * for all adults (https://www.heart.org/en/healthy-living/exercise-and-physical-activity/fitness-basics/target-heart-rates)
@@ -126,9 +128,7 @@ function eyesightLevel(v: number): Level {
  * for muscle mass — the fitness-chart age breakdowns for RHR found during
  * research were too inconsistent between sources to turn into a
  * defensible per-bracket table; this stays a general-adult heuristic. */
-function restingHrLevel(v: number): Level {
-  return lowerBetter(v, 70, 85);
-}
+const RESTING_HR_BAND = lowerBetter(70, 85);
 
 /** Body fat %: American Council on Exercise categories, which are
  * explicitly sex-specific because essential fat differs by sex —
@@ -138,10 +138,10 @@ function restingHrLevel(v: number): Level {
  * risk) or "Acceptable"-and-up (ACE's obesity-adjacent bucket) map to
  * bad. Unisex fallback below is a rough midpoint of both sex bands, used
  * only when `sex` isn't configured. */
-function bodyFatLevel(v: number, sex: Sex): Level {
-  if (sex === "male") return bandLevel(v, 14, 24, 6, 24.999);
-  if (sex === "female") return bandLevel(v, 21, 31, 14, 31.999);
-  return bandLevel(v, 18, 27, 10, 27.999);
+function bodyFatBand(sex: Sex): Band {
+  if (sex === "male") return twoSided(14, 24, 6, 24.999);
+  if (sex === "female") return twoSided(21, 31, 14, 31.999);
+  return twoSided(18, 27, 10, 27.999);
 }
 
 /** Visceral fat rating: Tanita's 1-59 scale is the original/most widely
@@ -153,9 +153,7 @@ function bodyFatLevel(v: number, sex: Sex): Level {
  * Splitting the difference: ≤9 good, 9-12 ok (still inside Tanita's own
  * healthy band but past Renpho's), >12 bad (unambiguously Tanita's
  * "high" tier regardless of vendor). */
-function visceralFatLevel(v: number): Level {
-  return lowerBetter(v, 9, 12);
-}
+const VISCERAL_FAT_BAND = lowerBetter(9, 12);
 
 /** Muscle mass: Withings publishes this as a % of total body weight, not
  * an absolute figure — and it's a much broader "everything but fat and
@@ -181,7 +179,7 @@ function ageBracket(age: Age): "20-39" | "40-59" | "60-79" | undefined {
   return "60-79";
 }
 
-function muscleMassBand(sex: Sex, age: Age): { goodMin: number; goodMax: number; okMin: number; okMax: number } {
+function muscleMassPctBand(sex: Sex, age: Age): Band {
   const bracket = ageBracket(age);
   const sexes: Array<"male" | "female"> = sex ? [sex] : ["male", "female"];
   const brackets = bracket ? [bracket] : (["20-39", "40-59", "60-79"] as const);
@@ -196,11 +194,13 @@ function muscleMassBand(sex: Sex, age: Age): { goodMin: number; goodMax: number;
   return { goodMin, goodMax, okMin: goodMin - 5, okMax: goodMax + 3 };
 }
 
-function muscleMassLevel(muscleKg: number, weightKg: number | null, sex: Sex, age: Age): Level {
-  if (weightKg == null || weightKg <= 0) return higherBetter(muscleKg, 48, 53);
-  const p = (muscleKg / weightKg) * 100;
-  const { goodMin, goodMax, okMin, okMax } = muscleMassBand(sex, age);
-  return bandLevel(p, goodMin, goodMax, okMin, okMax);
+/** In kilograms, the unit the scale reports, so it can be drawn against the
+ * reading. The documented band is a share of body weight. */
+function muscleMassBand(weightKg: number | null, sex: Sex, age: Age): Band {
+  if (weightKg == null || weightKg <= 0) return higherBetter(48, 53);
+  const pct = muscleMassPctBand(sex, age);
+  const kgOf = (p: number) => (p * weightKg) / 100;
+  return twoSided(kgOf(pct.goodMin), kgOf(pct.goodMax), kgOf(pct.okMin), kgOf(pct.okMax));
 }
 
 /** Bone mass: consumer BIA scales report a much smaller number than true
@@ -227,12 +227,10 @@ function boneMassReference(weightKg: number, sex: Sex): number {
   return (boneMassReference(weightKg, "female") + boneMassReference(weightKg, "male")) / 2;
 }
 
-function boneMassLevel(boneKg: number, weightKg: number | null, sex: Sex): Level {
-  if (weightKg == null || weightKg <= 0) return higherBetter(boneKg, 3, 4);
-  const ratio = boneKg / boneMassReference(weightKg, sex);
-  if (ratio >= 0.9) return "good";
-  if (ratio >= 0.78) return "ok";
-  return "bad";
+function boneMassBand(weightKg: number | null, sex: Sex): Band {
+  if (weightKg == null || weightKg <= 0) return higherBetter(3, 4);
+  const reference = boneMassReference(weightKg, sex);
+  return higherBetter(reference * 0.78, reference * 0.9);
 }
 
 /** BMI: WHO's standard adult categories —
@@ -241,12 +239,11 @@ function boneMassLevel(boneKg: number, weightKg: number | null, sex: Sex): Level
  * Mapped directly: Normal -> good, Overweight -> ok, Underweight or
  * Obese -> bad (WHO treats being underweight as its own risk category,
  * not merely "fine" — this reflects that rather than a softer reading). */
-function bmiLevel(v: number): Level {
-  // bandLevel's good/ok bands cover 18.5-29.9; anything outside that,
-  // above or below, already falls through to "bad" — exactly WHO's
-  // Underweight-or-Obese-is-bad mapping, no extra casing needed.
-  return bandLevel(v, 18.5, 24.9, 25, 29.9);
-}
+// Good and ok together cover 18.5-29.9; anything outside that, above or
+// below, falls through to "bad" — exactly WHO's Underweight-or-Obese-is-bad
+// mapping. Ok starts where good ends rather than at 25, so a sensor reporting
+// 24.95 lands in "ok" instead of in the gap between the two.
+const BMI_BAND = twoSided(18.5, 24.9, 18.5, 29.9);
 
 /** Body water %: general BIA/physiology consensus (not vendor-specific —
  * unlike muscle/bone mass, this figure is the same underlying measurement
@@ -254,10 +251,10 @@ function bmiLevel(v: number): Level {
  * lean mass -> more water: men ~50-65%, women ~45-60% —
  * https://wcs.withings.com/us/en/health-insights/about-body-water and
  * https://biologyinsights.com/body-water-percentage-how-much-should-you-have/ */
-function waterLevel(v: number, sex: Sex): Level {
-  if (sex === "male") return bandLevel(v, 50, 65, 45, 70);
-  if (sex === "female") return bandLevel(v, 45, 60, 40, 65);
-  return bandLevel(v, 47, 62, 42, 67);
+function waterBand(sex: Sex): Band {
+  if (sex === "male") return twoSided(50, 65, 45, 70);
+  if (sex === "female") return twoSided(45, 60, 40, 65);
+  return twoSided(47, 62, 42, 67);
 }
 
 /** Protein %: the weakest-evidenced band here — there's no widely
@@ -267,16 +264,12 @@ function waterLevel(v: number, sex: Sex): Level {
  * "healthy is ~17% and up" floor —
  * https://www.bodycentredayspa.com/new-blog-1/j7hswhgnewm8zshd3ce5hj75k8mgkn
  * Treat this one as a rough heuristic, more than the others. */
-function proteinLevel(v: number): Level {
-  return higherBetter(v, 14, 17);
-}
+const PROTEIN_BAND = higherBetter(14, 17);
 
 /** Hours slept: the adult recommendation is 7 or more, from the AASM/SRS
  * consensus (https://aasm.org/seven-or-more-hours-of-sleep-per-night-a-health-necessity-for-adults/).
  * Under 6 is where the same consensus stops calling it adequate. */
-function sleepHoursLevel(h: number): Level {
-  return higherBetter(h, 6, 7);
-}
+const SLEEP_HOURS_BAND = higherBetter(6, 7);
 
 /** Wearables publish a night while it is still being slept, so the first
  * value of the day can be twenty minutes. Below this it is an unfinished
@@ -285,9 +278,7 @@ const UNFINISHED_SLEEP_HOURS = 2;
 
 /** Blood oxygen from a wrist sensor reads a point or two under a fingertip
  * oximeter, so this sits slightly below the clinical 95% line. */
-function oxygenLevel(v: number): Level {
-  return higherBetter(v, 90, 94);
-}
+const OXYGEN_BAND = higherBetter(90, 94);
 
 export const DEFAULT_ACTIVITY_GOAL = 150;
 export const DEFAULT_STALE_AFTER_DAYS = 14;
@@ -319,77 +310,77 @@ export function daysSinceMeasured(hass: HomeAssistant, c: BodyStatsCardConfig, n
 /** Recovery compares last night with your own normal rather than with
  * anyone else's: HRV more than 15% under it, or a resting heart rate 4 bpm
  * or more over it, each count once. A heuristic, not a medical score. */
-function recovery(hass: HomeAssistant, c: BodyStatsCardConfig): MetricVal {
+function recovery(hass: HomeAssistant, c: BodyStatsCardConfig): { val: MetricVal; why: string } {
   const read = (id?: string) => (id ? toNumber(hass.states[id]?.state) : null);
   const hrv = read(c.hrv_entity);
   const hrvNormal = read(c.hrv_normal_entity);
   const hr = read(c.resting_hr_entity);
   const hrNormal = read(c.resting_hr_normal_entity);
   const signs: boolean[] = [];
-  if (hrv != null && hrvNormal) signs.push(hrv < hrvNormal * 0.85);
-  if (hr != null && hrNormal) signs.push(hr >= hrNormal + 4);
-  if (signs.length === 0) return NO_VALUE;
+  const said: string[] = [];
+  if (hrv != null && hrvNormal) {
+    signs.push(hrv < hrvNormal * 0.85);
+    said.push(`HRV ${Math.round(hrv)} ms, usually ${Math.round(hrvNormal)}`);
+  }
+  if (hr != null && hrNormal) {
+    signs.push(hr >= hrNormal + 4);
+    said.push(`Resting ${Math.round(hr)} bpm, usually ${Math.round(hrNormal)}`);
+  }
+  if (signs.length === 0) return { val: NO_VALUE, why: "" };
   const n = signs.filter(Boolean).length;
+  // One line of explanation: the sign that tripped, or the first when none
+  // or both did.
+  const tripped = signs.indexOf(true);
   return {
-    value: n,
-    text: n === 0 ? "Normal" : n === 1 ? "Below normal" : "Low",
-    level: n === 0 ? "good" : n === 1 ? "ok" : "bad",
+    val: {
+      value: n,
+      text: n === 0 ? "Normal" : n === 1 ? "Below normal" : "Low",
+      level: n === 0 ? "good" : n === 1 ? "ok" : "bad",
+    },
+    why: n === 2 ? "HRV and resting heart rate both off your usual" : said[Math.max(0, tripped)],
   };
 }
 
+/** Every reading the card can show. The names are the config's own entity
+ * options without the _entity suffix, plus recovery, which is worked out
+ * from four of them. */
+export type MetricKey =
+  | "sleep_duration"
+  | "sleep_efficiency"
+  | "recovery"
+  | "hrv"
+  | "resting_hr"
+  | "oxygen"
+  | "activity"
+  | "weight"
+  | "bmi"
+  | "body_fat"
+  | "visceral_fat"
+  | "muscle_mass"
+  | "protein"
+  | "bone_mass"
+  | "water"
+  | "eyesight_left"
+  | "eyesight_right";
+
 export interface ComputedBodyStats {
-  sleepDuration: MetricVal;
-  recovery: MetricVal;
-  hrv: MetricVal;
-  oxygen: MetricVal;
-  /** Level is only ever "good" (target met) or null: a week that has just
-   * started is not a problem to flag. */
-  activity: MetricVal;
+  vals: Record<MetricKey, MetricVal>;
+  /** The band each judged reading was held against. Absent where there is no
+   * band to draw: recovery is three steps, weight borrows BMI's verdict, and
+   * heart rate variability and activity are not judged at all. */
+  bands: Partial<Record<MetricKey, Band>>;
+  /** Recovery's one line of explanation, e.g. "HRV 33 ms, usually 40". */
+  recoveryWhy: string;
   activityGoal: number;
   measuredDaysAgo: number | null;
   /** The scale's figures are too old to be read as current. */
   stale: boolean;
-  sleep: MetricVal;
-  eyesightLeft: MetricVal;
-  eyesightRight: MetricVal;
-  restingHr: MetricVal;
-  bodyFat: MetricVal;
-  visceralFat: MetricVal;
-  muscleMass: MetricVal;
-  boneMass: MetricVal;
-  weight: MetricVal;
-  bmi: MetricVal;
-  water: MetricVal;
-  protein: MetricVal;
-  /** Color driver for the head/brain silhouette region — sleep efficiency
-   * and hours slept. Eyesight is drawn on the head (it's the anatomically obvious
-   * spot) but deliberately doesn't feed into this: unlike visceral
-   * fat/BMI, it's not a "reason" the head reads well or badly, it's an
-   * unrelated metric that just happens to live on the same body part. */
-  headLevel: Level | null;
-  /** Combined color driver for the torso silhouette region — body fat,
-   * with visceral fat as its "sub reason". */
-  torsoLevel: Level | null;
-  /** Combined color driver for the arms — muscle mass, with protein as its
-   * "sub reason" (protein is muscle's raw material, a real functional link
-   * — unlike eyesight/sleep, which just happen to share a body part). */
-  armsLevel: Level | null;
-  /** Color driver for the header's weight/BMI readout — weight and BMI
-   * don't map to any single body part cleanly, so they get a text
-   * readout next to the title instead of a silhouette region. In
-   * practice this is just bmi.level (weight.level already mirrors it —
-   * see weight's construction above), kept as worstOf for the same
-   * "handles either one being untracked" safety net every other
-   * combined level gets. */
-  weightLevel: Level | null;
 }
 
 /** Pure computation from (hass, config) -> per-metric values + levels. See
- * the researched band functions above `ComputedBodyStats` for what each
- * threshold is based on and why. Weight/BMI are computed early (not in
- * their on-screen order) because muscle mass and bone mass need the raw
- * weight value to turn their kg reading into a body-weight-relative
- * figure, and weight's own displayed level needs BMI's. */
+ * the researched bands above for what each threshold is based on and why.
+ * Weight is read first (not in its on-screen order) because muscle mass and
+ * bone mass need it to turn their band into kilograms. */
 export function computeVals(hass: HomeAssistant, c: BodyStatsCardConfig, now: number = Date.now()): ComputedBodyStats {
   const sex: Sex = c.sex;
   const age: Age = c.age;
@@ -401,71 +392,79 @@ export function computeVals(hass: HomeAssistant, c: BodyStatsCardConfig, now: nu
       ? NO_VALUE
       : unfinished
         ? { value: null, text: "Not synced yet", level: null }
-        : { value: hours, text: formatHours(hours), level: sleepHoursLevel(hours) };
-  const efficiency = metric(hass, c.sleep_efficiency_entity, (v) => `${Math.round(v)}%`, sleepEfficiencyLevel);
-  const sleep = unfinished ? NO_VALUE : efficiency;
+        : { value: hours, text: formatHours(hours), level: levelInBand(hours, SLEEP_HOURS_BAND) };
+  const efficiency = metric(hass, c.sleep_efficiency_entity, (v) => `${Math.round(v)}%`, SLEEP_EFFICIENCY_BAND);
 
-  const hrv = metric(hass, c.hrv_entity, (v) => `${Math.round(v)} ms`, () => "good");
-  const oxygen = metric(hass, c.oxygen_entity, pct, oxygenLevel);
   const activityGoal = c.activity_goal && c.activity_goal > 0 ? c.activity_goal : DEFAULT_ACTIVITY_GOAL;
-  const activityRaw = metric(hass, c.activity_entity, (v) => `${Math.round(v)} min`, () => "good");
+  const activityRaw = metric(hass, c.activity_entity, (v) => `${Math.round(v)} min`, null);
+  // Good once the goal is met, and otherwise no verdict: a week that has
+  // just started is not a problem to flag.
   const activity: MetricVal =
-    activityRaw.value != null && activityRaw.value < activityGoal ? { ...activityRaw, level: null } : activityRaw;
+    activityRaw.value != null && activityRaw.value >= activityGoal ? { ...activityRaw, level: "good" } : activityRaw;
 
   const measuredDaysAgo = daysSinceMeasured(hass, c, now);
   const stale = measuredDaysAgo != null && measuredDaysAgo > (c.stale_after_days ?? DEFAULT_STALE_AFTER_DAYS);
 
   const eyeText = (v: number) => `20/${Math.round(v)}`;
-  const eyesightLeft = metric(hass, c.eyesight_left_entity, eyeText, eyesightLevel);
-  const eyesightRight = metric(hass, c.eyesight_right_entity, eyeText, eyesightLevel);
-
-  const restingHr = metric(hass, c.resting_hr_entity, (v) => `${Math.round(v)} bpm`, restingHrLevel);
 
   // Weight has no health verdict of its own to give — BMI (which factors
   // in height) is the actual signal for whether a given weight is
-  // healthy, so weight's color mirrors BMI's rather than being judged
+  // healthy, so weight's level mirrors BMI's rather than being judged
   // independently against some fixed target. (This used to be a
   // hardcoded personal 64-68kg band inherited from the original
-  // dashboard config — the one threshold in this file that never got the
-  // "research it properly" treatment — which is exactly how a real
-  // weight could read "bad" while BMI, right next to it, read "good":
-  // two independent, disagreeing verdicts on the same underlying fact.)
-  const weightRaw = metric(hass, c.weight_entity, kg, () => "good");
-  const bmi = metric(hass, c.bmi_entity, (v) => v.toFixed(1), bmiLevel);
+  // dashboard config, which is exactly how a real weight could read
+  // "bad" while BMI, right next to it, read "good": two independent,
+  // disagreeing verdicts on the same underlying fact.)
+  const weightRaw = metric(hass, c.weight_entity, kg, null);
+  const bmi = metric(hass, c.bmi_entity, (v) => v.toFixed(1), BMI_BAND);
   const weight: MetricVal = weightRaw.value == null ? weightRaw : { ...weightRaw, level: bmi.level };
 
-  const bodyFat = metric(hass, c.body_fat_entity, pct, (v) => bodyFatLevel(v, sex));
-  const visceralFat = metric(hass, c.visceral_fat_entity, (v) => v.toFixed(1), visceralFatLevel);
-  const muscleMass = metric(hass, c.muscle_mass_entity, kg, (v) => muscleMassLevel(v, weightRaw.value, sex, age));
-  const boneMass = metric(hass, c.bone_mass_entity, (v) => `${v.toFixed(2)} kg`, (v) => boneMassLevel(v, weightRaw.value, sex));
-  const water = metric(hass, c.water_entity, pct, (v) => waterLevel(v, sex));
-  const protein = metric(hass, c.protein_entity, pct, proteinLevel);
+  const bands: Partial<Record<MetricKey, Band>> = {
+    sleep_duration: SLEEP_HOURS_BAND,
+    sleep_efficiency: SLEEP_EFFICIENCY_BAND,
+    resting_hr: RESTING_HR_BAND,
+    oxygen: OXYGEN_BAND,
+    bmi: BMI_BAND,
+    body_fat: bodyFatBand(sex),
+    visceral_fat: VISCERAL_FAT_BAND,
+    muscle_mass: muscleMassBand(weightRaw.value, sex, age),
+    protein: PROTEIN_BAND,
+    bone_mass: boneMassBand(weightRaw.value, sex),
+    water: waterBand(sex),
+    eyesight_left: EYESIGHT_BAND,
+    eyesight_right: EYESIGHT_BAND,
+  };
+  const banded = (key: MetricKey, entityId: string | undefined, format: (v: number) => string): MetricVal =>
+    metric(hass, entityId, format, bands[key] ?? null);
+
+  const recovered = recovery(hass, c);
 
   return {
-    sleepDuration,
-    recovery: recovery(hass, c),
-    // No verdict of its own; recovery is where it gets judged.
-    hrv: { ...hrv, level: null },
-    oxygen,
-    activity,
+    vals: {
+      sleep_duration: sleepDuration,
+      // A night that is still syncing has no efficiency worth judging either.
+      sleep_efficiency: unfinished ? NO_VALUE : efficiency,
+      recovery: recovered.val,
+      // No verdict of its own; recovery is where it gets judged.
+      hrv: metric(hass, c.hrv_entity, (v) => `${Math.round(v)} ms`, null),
+      resting_hr: banded("resting_hr", c.resting_hr_entity, (v) => `${Math.round(v)} bpm`),
+      oxygen: banded("oxygen", c.oxygen_entity, pct),
+      activity,
+      weight,
+      bmi,
+      body_fat: banded("body_fat", c.body_fat_entity, pct),
+      visceral_fat: banded("visceral_fat", c.visceral_fat_entity, (v) => v.toFixed(v % 1 === 0 ? 0 : 1)),
+      muscle_mass: banded("muscle_mass", c.muscle_mass_entity, kg),
+      protein: banded("protein", c.protein_entity, pct),
+      bone_mass: banded("bone_mass", c.bone_mass_entity, (v) => `${v.toFixed(2)} kg`),
+      water: banded("water", c.water_entity, pct),
+      eyesight_left: banded("eyesight_left", c.eyesight_left_entity, eyeText),
+      eyesight_right: banded("eyesight_right", c.eyesight_right_entity, eyeText),
+    },
+    bands,
+    recoveryWhy: recovered.why,
     activityGoal,
     measuredDaysAgo,
     stale,
-    sleep,
-    eyesightLeft,
-    eyesightRight,
-    restingHr,
-    bodyFat,
-    visceralFat,
-    muscleMass,
-    boneMass,
-    weight,
-    bmi,
-    water,
-    protein,
-    headLevel: worstOf(sleep.level, sleepDuration.level),
-    torsoLevel: worstOf(bodyFat.level, visceralFat.level),
-    armsLevel: worstOf(muscleMass.level, protein.level),
-    weightLevel: worstOf(weight.level, bmi.level),
   };
 }

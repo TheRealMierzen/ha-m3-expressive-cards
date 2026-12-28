@@ -14,6 +14,10 @@ export interface HomeAssistant {
   states: Record<string, HassEntity>;
   themes?: { darkMode?: boolean };
   callService(domain: string, service: string, serviceData?: Record<string, unknown>): void;
+  /** Recorder statistics, for the week-on-week changes and for how long a
+   * reading has been out of range. Optional: without it the card shows the
+   * current readings and nothing about their past. */
+  callWS?<T = unknown>(message: Record<string, unknown>): Promise<T>;
 }
 
 export interface BodyStatsCardConfig {
@@ -29,26 +33,26 @@ export interface BodyStatsCardConfig {
    * compute.ts). Not used for anything else; other age-adjusted charts
    * found during research weren't consistent enough to use responsibly. */
   age?: number;
-  /** sensor.*: 0-100 sleep efficiency. Sole driver of the head/brain
-   * region's color. */
+  /** Up to four readings kept on show as tiles, by name: the entity options
+   * below without their _entity suffix, or "recovery". Everything else that
+   * is in range folds away behind the "more" row. Default: weight, body_fat,
+   * resting_hr, activity. */
+  pinned?: string[];
+  /** sensor.*: 0-100 sleep efficiency. */
   sleep_efficiency_entity?: string;
   /** sensor.*: left-eye visual acuity from a standard Snellen eye test —
    * the entity is expected to hold just the denominator (20 for 20/20, 40
    * for 20/40); lower is better. Adjust compute.ts if your sensor reports a
-   * different scale (logMAR, diopters, ...). Unlike every other paired
-   * body part, eyesight genuinely can differ left vs right, so it gets its
-   * own entity per eye instead of one mirrored to both. Drawn as the eyes
-   * on the head, but deliberately doesn't affect the head region's color —
-   * it's just anatomically located there, not a "reason" for how the head
-   * reads. */
+   * different scale (logMAR, diopters, ...). Eyesight genuinely can differ
+   * left vs right, so it gets its own entity per eye. */
   eyesight_left_entity?: string;
   /** sensor.*: right-eye visual acuity. See eyesight_left_entity. */
   eyesight_right_entity?: string;
   /** sensor.*: how long last night's sleep was, in minutes or hours (read
-   * from the unit). The "Sleep" tile, and the head's second opinion. */
+   * from the unit). */
   sleep_duration_entity?: string;
   /** sensor.*: overnight heart rate variability in ms. With
-   * hrv_normal_entity it feeds the "Recovery" tile. */
+   * hrv_normal_entity it feeds the recovery reading. */
   hrv_entity?: string;
   /** sensor.*: your own usual HRV — a rolling average. There is no
    * population band worth judging HRV against, so without this (or the
@@ -65,44 +69,31 @@ export interface BodyStatsCardConfig {
   /** When the scale last measured: either an entity whose state is a
    * timestamp, or one with a last_measurement_time attribute (bodymiscale).
    * Once it is older than stale_after_days, everything the scale feeds is
-   * drawn faded. */
+   * drawn faded and left out of the verdict. */
   last_measured_entity?: string;
   /** Default 14. */
   stale_after_days?: number;
-  /** sensor.*: resting heart rate in bpm. A standalone chest pin — not
-   * nested under any region. */
+  /** sensor.*: resting heart rate in bpm. */
   resting_hr_entity?: string;
-  /** sensor.*: body fat %. Primary driver of the torso region — paired
-   * with visceral_fat_entity as its "sub reason". */
+  /** sensor.*: body fat %. */
   body_fat_entity?: string;
-  /** sensor.*: visceral fat index. Drawn as a small belly badge and a sub
-   * reason for the torso region's color alongside body fat. */
+  /** sensor.*: visceral fat rating. */
   visceral_fat_entity?: string;
-  /** sensor.*: muscle mass in kg. Primary driver of the arms (mirrored —
-   * one sensor, not a left/right split), paired with protein_entity as its
-   * "sub reason". */
+  /** sensor.*: muscle mass in kg, judged as a share of body weight when
+   * weight_entity is set. */
   muscle_mass_entity?: string;
-  /** sensor.*: bone mass in kg. Drives both legs (the long bones live
-   * there). */
+  /** sensor.*: bone mass in kg, judged against a reference for the body
+   * weight when weight_entity is set. */
   bone_mass_entity?: string;
-  /** sensor.*: body weight in kg. Doesn't map to a body part cleanly —
-   * shown as a header chip instead. Has no health verdict of its own:
-   * its color mirrors bmi_entity's, since BMI (which accounts for
-   * height) is the actual signal for whether a given weight is healthy,
-   * not some fixed target weight. */
+  /** sensor.*: body weight in kg. Has no health verdict of its own: it
+   * takes bmi_entity's, since BMI (which accounts for height) is the
+   * actual signal for whether a given weight is healthy, not some fixed
+   * target weight. */
   weight_entity?: string;
-  /** sensor.*: BMI. The header weight chip's sole color driver — see
-   * weight_entity. */
+  /** sensor.*: BMI. */
   bmi_entity?: string;
-  /** sensor.*: body water %. Drawn as a left-elbow badge, mirroring protein
-   * on the right elbow purely for visual symmetry — hydration doesn't have
-   * an honest anatomical link to the arm the way protein does, so this
-   * deliberately does NOT feed into the arms' color (see armsLevel in
-   * compute.ts). */
+  /** sensor.*: body water %. */
   water_entity?: string;
-  /** sensor.*: protein %. Drawn as a right-elbow badge and a genuine sub
-   * reason for the arms' color alongside muscle mass — protein is muscle's
-   * raw material, a real functional link (unlike water, which just sits
-   * on the mirrored elbow spot for symmetry). */
+  /** sensor.*: protein %. */
   protein_entity?: string;
 }

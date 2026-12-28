@@ -2,6 +2,7 @@ import { LitElement, TemplateResult, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { editorStyles } from "./editor.css";
 import { DEFAULT_ACTIVITY_GOAL, DEFAULT_STALE_AFTER_DAYS } from "./compute";
+import { DEFAULT_PINNED, MAX_PINNED, METRIC_KEYS, METRIC_LABELS } from "./readings";
 import { BodyStatsCardConfig, HomeAssistant } from "./types";
 
 /** Every key the form owns. Anything else in the config is carried through
@@ -31,6 +32,7 @@ const EDITED_KEYS = [
   "oxygen_entity",
   "activity_entity",
   "activity_goal",
+  "pinned",
 ] as const;
 
 type EditableKey = (typeof EDITED_KEYS)[number];
@@ -81,41 +83,45 @@ const LABELS: Record<string, string> = {
   oxygen_entity: "Blood oxygen %",
   activity_entity: "Active minutes this week",
   activity_goal: "Weekly goal (minutes)",
+  pinned: "Readings kept as tiles",
 };
 
 const EYE_HELPER =
-  "A Snellen denominator — 20 for 20/20 vision, 40 for 20/40 — so lower is better. Drawn as the eyes and coloured on its own; it deliberately doesn't affect the head's colour. Edit compute.ts if your sensor reports logMAR or diopters instead.";
+  "A Snellen denominator — 20 for 20/20 vision, 40 for 20/40 — so lower is better. Edit compute.ts if your sensor reports logMAR or diopters instead.";
 
 const HELPERS: Record<string, string> = {
   weight_entity:
-    "A chip in the header. It takes BMI's colour rather than being judged on its own — a fixed target weight means nothing without a height to go with it.",
-  bmi_entity: "Colours the header's weight chip.",
-  body_fat_entity: "Colours the torso, together with visceral fat.",
-  visceral_fat_entity:
-    "A badge on the belly, and the torso's second opinion — whichever of the two reads worse wins.",
-  muscle_mass_entity: "Colours both arms. One sensor mirrored, not a left/right split.",
-  bone_mass_entity: "Colours both legs, where the long bones are.",
-  water_entity:
-    "A badge on the left elbow, mirroring protein for symmetry only — hydration has no honest link to the arm, so it doesn't feed the arms' colour.",
-  protein_entity:
-    "A badge on the right elbow, and the arms' second opinion alongside muscle mass — protein is muscle's raw material.",
-  resting_hr_entity: "A pin on the chest, judged on its own rather than as part of a region.",
-  sleep_efficiency_entity: "Colours the head.",
+    "Takes BMI's verdict rather than being judged on its own — a fixed target weight means nothing without a height to go with it.",
+  bmi_entity: "Healthy is 18.5 to 24.9, the WHO's adult range.",
+  body_fat_entity: "Judged against a band that depends on sex, if you set it under About you.",
+  visceral_fat_entity: "The scale's 1-59 rating. Healthy is 9 or under.",
+  muscle_mass_entity: "In kg. Judged as a share of body weight when weight is wired too.",
+  bone_mass_entity: "In kg. Judged against a reference for your body weight when weight is wired too.",
+  water_entity: "Judged against a band that depends on sex.",
+  protein_entity: "The least well evidenced band here: 17% and up reads as healthy.",
+  resting_hr_entity: "Healthy is 70 bpm or under. Also feeds recovery when your usual figure is wired.",
+  sleep_efficiency_entity: "Healthy is 85% or more.",
   eyesight_left_entity: EYE_HELPER,
   eyesight_right_entity: EYE_HELPER,
   last_measured_entity:
-    "A timestamp sensor, or a bodymiscale entity. When the last weigh-in gets old, everything from the scale fades and the card says how long ago it was.",
+    "A timestamp sensor, or a bodymiscale entity. When the last weigh-in gets old, everything from the scale fades, drops out of the verdict, and the card says how long ago it was.",
   sleep_duration_entity:
-    "A tile beside the body, and the head's second opinion. Under two hours counts as a night still syncing, not a bad one.",
-  hrv_entity: "Judged only against your own usual figure, through the Recovery tile.",
+    "Minutes or hours, read from the unit. Aim for 7 hours or more. Under two hours counts as a night still syncing, not a bad one.",
+  hrv_entity: "Judged only against your own usual figure, through recovery.",
   hrv_normal_entity:
-    "A rolling average, such as a Statistics helper over 10 days. This or your usual resting heart rate is what makes the Recovery tile appear.",
+    "A rolling average, such as a Statistics helper over 10 days. This or your usual resting heart rate is what makes the recovery reading appear.",
   resting_hr_normal_entity: "Same idea: 4 bpm or more above it counts against recovery.",
-  oxygen_entity: "A tile beside the body.",
-  activity_entity: "A tile with a progress bar. A running total that resets each week.",
+  oxygen_entity: "Healthy is 94% or more.",
+  activity_entity: "A running total that resets each week. Shown against the goal and never flagged for being behind.",
   sex: "Sharpens the researched bands for body fat, muscle mass, bone mass and body water, which genuinely differ by sex. Leave unset for a blended unisex band on all four.",
   age: "Sharpens the muscle-mass band alone, from an all-ages envelope down to the exact age bracket. Leave unset to keep the envelope.",
+  pinned: `Up to ${MAX_PINNED}, shown in the order picked. Anything not wired is skipped. A pinned reading keeps its tile even while it is also flagged above.`,
 };
+
+/** Order matters and length does too, so this is an exact comparison. */
+function sameList(a: unknown, b: unknown): boolean {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => item === b[i]);
+}
 
 function wiredSummary(config: BodyStatsCardConfig, fields: EditableKey[]): string {
   const set = fields.filter((f) => typeof config[f] === "string" && config[f] !== "").length;
@@ -150,12 +156,13 @@ const WEARABLE_FIELDS: EditableKey[] = [
 const DEFAULTS: Partial<Record<EditableKey, unknown>> = {
   activity_goal: DEFAULT_ACTIVITY_GOAL,
   stale_after_days: DEFAULT_STALE_AFTER_DAYS,
+  pinned: DEFAULT_PINNED,
 };
 const EYE_FIELDS: EditableKey[] = ["eyesight_left_entity", "eyesight_right_entity"];
 
 /**
  * Grouped by where the numbers come from — a scale, a wearable, an eye test —
- * rather than by where they land on the body, because a scale's twelve
+ * rather than by where they land on the card, because a scale's twelve
  * near-identically named sensors is the actual problem to be solved here.
  * Every section reads back what its entities report right now, so picking
  * `sensor.body_fat` over `sensor.body_fat_2` is a decision you can check
@@ -165,7 +172,7 @@ const SECTIONS: Section[] = [
   {
     key: "scale",
     title: "Smart scale",
-    hint: "The eight body-composition figures. Anything left blank is simply not drawn — the body renders fine with a partial set.",
+    hint: "The eight body-composition figures. Anything left blank is simply not shown — the card works with a partial set.",
     fields: [...SCALE_FIELDS, "last_measured_entity", "stale_after_days"],
     entityFields: [...SCALE_FIELDS, "last_measured_entity"],
     schema: [
@@ -190,16 +197,43 @@ const SECTIONS: Section[] = [
   {
     key: "eyes",
     title: "Eyesight",
-    hint: "The one genuinely left/right measurement on the card — every other paired body part is one sensor mirrored.",
+    hint: "One entity per eye, since the two genuinely differ.",
     fields: EYE_FIELDS,
     entityFields: EYE_FIELDS,
     schema: EYE_FIELDS.map((name) => ({ name, selector: metric })),
     summary: (config) => wiredSummary(config, EYE_FIELDS),
   },
   {
+    key: "tiles",
+    title: "Tiles",
+    hint: "The readings that stay on show under whatever needs attention. Everything else that is in range folds away behind the row beneath them.",
+    fields: ["pinned"],
+    entityFields: [],
+    schema: [
+      {
+        name: "pinned",
+        selector: {
+          select: {
+            multiple: true,
+            mode: "list",
+            options: METRIC_KEYS.map((key) => ({ value: key, label: METRIC_LABELS[key] })),
+          },
+        },
+      },
+    ],
+    summary: (config) => {
+      const picked = Array.isArray(config.pinned) ? config.pinned : DEFAULT_PINNED;
+      if (picked.length === 0) return "none";
+      return picked
+        .slice(0, MAX_PINNED)
+        .map((key) => (METRIC_LABELS[key] ?? key).toLowerCase().replace("bmi", "BMI"))
+        .join(" · ");
+    },
+  },
+  {
     key: "about",
     title: "About you",
-    hint: "Neither is required. Both only narrow the healthy bands the colours are judged against — they're never displayed.",
+    hint: "Neither is required. Both only narrow the healthy bands the readings are judged against — they're never displayed.",
     fields: ["sex", "age"],
     entityFields: [],
     schema: [
@@ -275,11 +309,14 @@ export class BodyStatsCardEditor extends LitElement {
     const next: Record<string, unknown> = { ...this._config };
     for (const key of fields) {
       const raw = value[key];
+      // An emptied tile list is a choice (no tiles) and is written as one;
+      // every other emptied field is removed.
       const empty =
         raw === undefined ||
         raw === null ||
         raw === "" ||
         raw === DEFAULTS[key] ||
+        sameList(raw, DEFAULTS[key]) ||
         (typeof raw === "number" && !Number.isFinite(raw));
       if (empty) delete next[key];
       else next[key] = raw;

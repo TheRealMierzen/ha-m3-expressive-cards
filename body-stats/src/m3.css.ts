@@ -7,14 +7,14 @@ import { css } from "lit";
  * **Accents from `SchemeVibrant` seeded #3fb8ff** (this card's original
  * blue). **Surfaces from `SchemeNeutral` seeded #4da3ff** — the shared house
  * neutral, byte-identical to every other migrated card, so they agree on a
- * dashboard. The silhouette carries this card's colour; the plate under it
+ * dashboard. The readings carry this card's colour; the plate under them
  * stays out of the way.
  *
  * **`--m3-success-*` and `--m3-warning-*` are M3 *custom colours*, not roles
  * M3 ships.** The spec defines `error` and nothing else semantic, but every
  * reading on this card is a three-step health scale — good, borderline,
- * concerning — driving the silhouette regions, the vital pins and the legend
- * dots alike. They're built the way M3 builds custom colours: a tonal palette
+ * concerning — driving the attention cards, the range bars and the tiles
+ * alike. They're built the way M3 builds custom colours: a tonal palette
  * from one seed (#0f9f78 and #c98513, the same two the other migrated cards
  * use) sampled at the standard custom-colour tones — light takes
  * T40/T100/T90/T10 and dark T80/T20/T30/T90.
@@ -186,6 +186,18 @@ export const m3Tokens = css`
  * voice the design language asks for.
  */
 export const m3Type = css`
+  .m3-display-small-emphasized {
+    font-size: 36px;
+    line-height: 44px;
+    font-weight: 700;
+    letter-spacing: 0;
+  }
+  .m3-headline-small-emphasized {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 700;
+    letter-spacing: 0;
+  }
   .m3-title-medium-emphasized {
     font-size: 16px;
     line-height: 24px;

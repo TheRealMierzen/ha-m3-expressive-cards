@@ -3,7 +3,7 @@ import { registerMockHaIcon } from "./mock-ha-icon";
 import "../src/body-stats-card";
 import type { BodyStatsCardConfig } from "../src/types";
 import { buildMockHass } from "./mock-hass";
-import { buildFixtureEntities, FixtureState, PRESETS } from "./fixtures";
+import { buildFixtureEntities, buildFixtureHistory, FixtureState, PRESETS } from "./fixtures";
 
 registerMockHaForm();
 registerMockHaIcon();
@@ -33,8 +33,7 @@ const FULL_CONFIG: BodyStatsCardConfig = {
 };
 
 // Drops a few entities entirely from config (distinct from an entity being
-// configured but unavailable) — exercises the "never configured" gray
-// region/badge path.
+// configured but unavailable) — a card with a scale and little else.
 const PARTIAL_CONFIG: BodyStatsCardConfig = {
   ...FULL_CONFIG,
   eyesight_left_entity: undefined,
@@ -79,8 +78,20 @@ function setConfig(next: BodyStatsCardConfig): void {
 
 setConfig(FULL_CONFIG);
 
-let state: FixtureState = { ...PRESETS.ok };
-let presetName = "ok";
+// The preset and whether there is a recorder are read once, from the URL. A
+// card that already holds a series keeps it until its entity set changes, as
+// it should: in a real house the past does not change under it. Here a new
+// preset is a different past, so switching one reloads the page.
+const params = new URLSearchParams(location.search);
+const asked = params.get("preset") ?? "watch";
+const presetName: keyof typeof PRESETS = asked in PRESETS ? (asked as keyof typeof PRESETS) : "watch";
+let state: FixtureState = { ...PRESETS[presetName] };
+const withHistory = !params.has("nohistory");
+// The mock hass is rebuilt only when what it holds changes, as real HA's
+// would be: the card decides when to ask the recorder again by how often it
+// is handed the same one.
+let hassKey = "";
+let hassCache: ReturnType<typeof buildMockHass> | undefined;
 let partial = false;
 let darkMode = true;
 
@@ -104,11 +115,20 @@ function logMoreInfo(entityId: string): void {
 function renderStatePanel(): void {
   const panel = document.getElementById("state-panel")!;
   const sexAge = SEX_AGE_CYCLE[sexAgeIndex];
-  panel.textContent = `preset=${presetName} partialConfig=${partial} restingHrUnavailable=${state.restingHrUnavailable} sex=${sexAge.sex ?? "(unset)"} age=${sexAge.age ?? "(unset)"}`;
+  panel.textContent = `preset=${presetName} partialConfig=${partial} restingHrUnavailable=${state.restingHrUnavailable} weighedDaysAgo=${state.weighedDaysAgo ?? 2} history=${withHistory} sex=${sexAge.sex ?? "(unset)"} age=${sexAge.age ?? "(unset)"}`;
 }
 
 function refreshHass(): void {
-  const hass = buildMockHass(buildFixtureEntities(state), darkMode);
+  const key = JSON.stringify([presetName, state, darkMode, withHistory]);
+  if (key !== hassKey || !hassCache) {
+    hassKey = key;
+    hassCache = buildMockHass(
+      buildFixtureEntities(state),
+      darkMode,
+      withHistory ? buildFixtureHistory(presetName, state) : undefined
+    );
+  }
+  const hass = hassCache;
   card.hass = hass;
   editor.hass = hass;
   renderStatePanel();
@@ -127,11 +147,11 @@ document.getElementById("app")!.appendChild(card);
 document.getElementById("editor-host")!.appendChild(editor);
 
 function setPreset(name: keyof typeof PRESETS): void {
-  presetName = name;
-  state = { ...PRESETS[name], restingHrUnavailable: state.restingHrUnavailable };
-  refreshHass();
+  params.set("preset", name);
+  location.search = params.toString();
 }
 
+document.getElementById("preset-watch")!.addEventListener("click", () => setPreset("watch"));
 document.getElementById("preset-good")!.addEventListener("click", () => setPreset("good"));
 document.getElementById("preset-ok")!.addEventListener("click", () => setPreset("ok"));
 document.getElementById("preset-bad")!.addEventListener("click", () => setPreset("bad"));
@@ -148,6 +168,21 @@ document.getElementById("cycle-sex-age")!.addEventListener("click", () => {
 document.getElementById("toggle-unavailable")!.addEventListener("click", () => {
   state = { ...state, restingHrUnavailable: !state.restingHrUnavailable };
   refreshHass();
+});
+
+document.getElementById("toggle-stale")!.addEventListener("click", () => {
+  state = { ...state, weighedDaysAgo: (state.weighedDaysAgo ?? 2) > 14 ? 2 : 20 };
+  refreshHass();
+});
+
+document.getElementById("toggle-history")!.addEventListener("click", () => {
+  if (withHistory) params.set("nohistory", "1");
+  else params.delete("nohistory");
+  location.search = params.toString();
+});
+
+document.getElementById("toggle-wide")!.addEventListener("click", () => {
+  document.getElementById("app")!.classList.toggle("wide");
 });
 
 document.getElementById("toggle-partial")!.addEventListener("click", () => {

@@ -57,6 +57,9 @@
         margin: 24px auto;
         padding: 0 20px;
       }
+      #app.wide {
+        max-width: 880px;
+      }
       #state-panel,
       #more-info-panel {
         max-width: 420px;
@@ -102,14 +105,18 @@
   <body>
     <div class="toolbar">
       <h1>Body Stats Card — Dev Harness</h1>
+      <button id="preset-watch">Preset: Watch (3 off)</button>
       <button id="preset-good">Preset: Good</button>
       <button id="preset-ok">Preset: OK</button>
       <button id="preset-bad">Preset: Bad</button>
-      <button id="preset-mixed">Preset: Mixed (worst-of test)</button>
-      <button id="preset-typical">Preset: Typical</button>
+      <button id="preset-mixed">Preset: Mixed</button>
+      <button id="preset-typical">Preset: Typical (stale scale)</button>
       <button id="cycle-sex-age">Cycle sex/age</button>
       <button id="toggle-unavailable">Toggle resting HR unavailable</button>
+      <button id="toggle-stale">Toggle stale scale</button>
+      <button id="toggle-history">Toggle history</button>
       <button id="toggle-partial">Toggle partial config</button>
+      <button id="toggle-wide">Toggle wide</button>
       <button id="editor-toggle">Show editor</button>
       <button id="dark-toggle">☀ Light mode</button>
     </div>

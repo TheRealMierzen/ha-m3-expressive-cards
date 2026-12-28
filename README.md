@@ -33,7 +33,7 @@ if you would rather load only the one you use.
 | Card | `type:` | What it does |
 |---|---|---|
 | **Activity Heatmap** | `custom:m3-activity-heatmap-card` | GitHub-style contribution heatmap of any entity's daily history |
-| **Body Stats** | `custom:m3-body-stats-card` | Body-map visualization highlighting composition, sleep and heart stats by anatomical region |
+| **Body Stats** | `custom:m3-body-stats-card` | What needs attention across body composition, sleep and heart readings, each with how far off it is and how it has moved; the rest folds away |
 | **Garage Auto Open** | `custom:m3-garage-auto-open-card` | An auto-open automation's state plus left/right home/away presence |
 | **Geyser Status** | `custom:m3-geyser-status-card` | Water-heater power and temperature, heating schedule, shower-time override |
 | **Gym Tracker** | `custom:m3-gym-tracker-card` | Gym visit adherence and membership cost tracking |

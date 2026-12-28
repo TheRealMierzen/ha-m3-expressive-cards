@@ -20,7 +20,7 @@ that cost real time to find. Don't restate CONTRIBUTING.md rules here; link to t
 | `schedule-timeline-card` | **Migrated** | The second data-colour card: M3 chrome over a categorical lane palette kept in `palette.ts`. M3 filter chips with real selected/deselected states. |
 | `activity-heatmap` | **Migrated** | Chrome on M3, data colour deliberately outside it. Tooltip on inverse-surface. |
 | `gym-tracker` | **Migrated** | House-neutral surfaces under an unrelated accent hue. Extended semantic colour as an ordered scale (success/warning/error) aliased behind one host attribute; determinate circular progress with an active/gap/track split. |
-| `body-stats` | **Migrated** | Semantic colour as a *fill*, not a mark: an SVG figure whose regions carry the three-step scale, with a theme-relative ink edge. |
+| `body-stats` | **Migrated** | A triage layout: a verdict headline, a card per out-of-range reading (level tint, three-zone range bar with a marker), a segmented row of pinned tiles, and one row that unfolds the rest. Copy it for semantic colour as a *wash* under text in that same colour. |
 | `smart-irrigation` | **Migrated** | A *diverging* gauge with a marked zero: one bespoke SVG-free vessel whose two directions carry an extended semantic role (`dry`) against the water accent, deliberately at 1.00:1 luminance because direction, texture and text carry the distinction instead of hue. Wave mask reused at a second scale as a water surface. Per-item collapsibles keyed by entity id. |
 
 Copy from whichever migrated card is closer in shape: one accent driven by
@@ -870,8 +870,9 @@ so the empty slot's visibility is its contrast against the board — sampling
 the card gave a number that looked fine while the real one was 1.03:1. And
 sample away from a rounded corner, or you measure the blend, not the fill.
 
-**The same trap catches a line, not just a fill.** `body-stats` draws a body
-silhouette whose regions are filled with the three semantic colours and
+**The same trap catches a line, not just a fill.** `body-stats` used to draw
+a body silhouette (since replaced; the lesson stands) whose regions were
+filled with the three semantic colours and
 separated by an ink edge, and that edge was a fixed dark tone in both themes
 on the reasoning that its job is separating segments rather than blending
 with the card. That held while the fills were the old scheme's pastels. M3's
@@ -887,6 +888,15 @@ wherever a region had no entity. Unset regions take `--m3-outline` instead
 (3.86:1 / 3.46:1 on the fill, and 5.41:1 / 4.04:1 against the card behind
 it). When one token can't serve two adjacencies, split the rule rather than
 picking the lesser failure.
+
+**And it catches a wash under its own colour.** The card that replaced the
+silhouette tints each out-of-range reading's card with
+`color-mix(in srgb, var(--lvl) N%, surface-container-low)` and prints the
+value on it in `var(--lvl)`. Every point of tint moves the background towards
+the text. At 16% the light theme's error red measured 4.46:1 on its own
+wash, a hair under AA and invisible to the eye as a fault; 12% clears it in
+both themes for all three levels. Measure the text against the mixed colour,
+not against the surface the mix started from.
 
 ### 15. Cards that write state run per-tab and only while open
 

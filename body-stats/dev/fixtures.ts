@@ -31,7 +31,8 @@ function entity(id: string, state: string, extra: Partial<HassEntity["attributes
   return {
     entity_id: id,
     state,
-    attributes: { friendly_name: id, ...extra },
+    // Long-term statistics only exist for entities that declare one.
+    attributes: { friendly_name: id, state_class: "measurement", ...extra },
   };
 }
 
@@ -67,24 +68,43 @@ export function buildFixtureEntities(s: FixtureState): HassEntity[] {
 }
 
 /** Three whole-body scenarios spanning the good/ok/bad bands in compute.ts,
- * plus a "mixed" one that specifically exercises the torso and arms worst-of
- * combinations (primary metric good, its "sub reason" bad) — and gives the
- * two eyes genuinely different values, since that's the one metric allowed
- * to differ left vs right (and, unlike the torso/arms pairs, deliberately
- * does NOT drive the head's color — see headLevel in compute.ts). */
-export const PRESETS: Record<"good" | "ok" | "bad" | "mixed" | "typical", FixtureState> = {
+ * a "mixed" one where good and bad readings sit side by side and the two
+ * eyes differ, a "typical" one with a stale scale, and "watch": a mostly
+ * healthy day with three things off, each with a different past behind it. */
+export const PRESETS: Record<"good" | "ok" | "bad" | "mixed" | "typical" | "watch", FixtureState> = {
+  watch: {
+    sleepEfficiency: 88,
+    eyesightLeft: 20,
+    eyesightRight: 20,
+    restingHr: 58,
+    bodyFat: 19.8,
+    visceralFat: 13,
+    muscleMass: 60.1,
+    boneMass: 3.4,
+    weight: 78.4,
+    bmi: 24.1,
+    water: 56.1,
+    protein: 17.4,
+    restingHrUnavailable: false,
+    minutesAsleep: 382,
+    hrv: 33,
+    oxygen: 96,
+    activeMinutes: 90,
+  },
   good: {
     sleepEfficiency: 92,
     eyesightLeft: 20,
     eyesightRight: 20,
     restingHr: 55,
-    bodyFat: 15,
+    // Body fat and water sit where the male, female and blended bands all
+    // overlap, so this preset is all clear whatever sex is set.
+    bodyFat: 22,
     visceralFat: 6,
     muscleMass: 55,
     boneMass: 4.2,
     weight: 66.5,
     bmi: 21,
-    water: 68,
+    water: 58,
     protein: 22,
     restingHrUnavailable: false,
   },
@@ -123,24 +143,22 @@ export const PRESETS: Record<"good" | "ok" | "bad" | "mixed" | "typical", Fixtur
     activeMinutes: 10,
   },
   mixed: {
-    sleepEfficiency: 92, // good -> head should read good (eyesight no longer feeds into it)
+    sleepEfficiency: 92, // good
     eyesightLeft: 20, // good
-    eyesightRight: 50, // bad, but on its own — right eye alone shows it, head stays good
+    eyesightRight: 50, // bad, and only the right eye says so
     restingHr: 55,
     bodyFat: 15, // good
-    visceralFat: 13, // bad -> torso should read bad (worst-of)
+    visceralFat: 13, // bad, right beside a good body fat
     muscleMass: 55, // good
-    protein: 12, // bad -> arms should read bad (worst-of) despite good muscle mass
+    protein: 12, // bad, right beside a good muscle mass
     boneMass: 4.2,
-    weight: 66.5, // good
-    bmi: 33, // bad -> header chip should read bad (worst-of)
+    weight: 66.5, // takes BMI's verdict, but is not counted twice
+    bmi: 33, // bad
     water: 68,
     restingHrUnavailable: false,
   },
-  // A whole-body set that sits inside the "ok" bands on every metric rather
-  // than straddling them, so it reads as an ordinary day rather than a test
-  // case — useful for eyeballing the resting layout without any region
-  // shouting for attention.
+  // An ordinary day whose last weigh-in is months old, so everything from
+  // the scale is faded and left out of the verdict.
   typical: {
     sleepEfficiency: 80,
     eyesightLeft: 25,
@@ -159,3 +177,43 @@ export const PRESETS: Record<"good" | "ok" | "bad" | "mixed" | "typical", Fixtur
     weighedDaysAgo: 96,
   },
 };
+
+/** What an entity read a given number of days ago. */
+export type Past = (daysAgo: number) => number;
+
+/**
+ * A past for every entity, derived from the same state the entities are
+ * built from, so the two cannot disagree. By default each reading drifts
+ * gently towards today's value. "watch" gives its three flagged readings
+ * three different stories: visceral fat out of range for three weeks, sleep
+ * short since two days ago, and a recovery that was normal until today.
+ */
+export function buildFixtureHistory(preset: string, s: FixtureState): Map<string, Past> {
+  const drift = (now: number, perMonth: number): Past => (ago) => now - (perMonth * ago) / 30;
+  const flat = (now: number): Past => () => now;
+  const asleep = s.minutesAsleep ?? 445;
+  const hrv = s.hrv ?? 41;
+  const past = new Map<string, Past>([
+    ["sensor.sleep_efficiency", drift(s.sleepEfficiency, 8)],
+    ["sensor.time_asleep", drift(asleep, -30)],
+    ["sensor.heart_rate_variability", drift(hrv, -2)],
+    ["sensor.heart_rate_variability_normal", flat(40)],
+    ["sensor.resting_heart_rate", drift(s.restingHr, -4)],
+    ["sensor.resting_heart_rate_normal", flat(s.restingHr)],
+    ["sensor.blood_oxygen", flat(s.oxygen ?? 96.2)],
+    ["sensor.body_weight", drift(s.weight, -0.4)],
+    ["sensor.bmi", drift(s.bmi, -0.1)],
+    ["sensor.body_fat", drift(s.bodyFat, -0.3)],
+    ["sensor.visceral_fat", flat(s.visceralFat)],
+    ["sensor.muscle_mass", drift(s.muscleMass, 0.2)],
+    ["sensor.bone_mass", flat(s.boneMass)],
+    ["sensor.body_water", drift(s.water, 0.4)],
+    ["sensor.body_protein", flat(s.protein)],
+  ]);
+  if (preset === "watch") {
+    past.set("sensor.visceral_fat", (ago) => (ago > 23 ? 9 : ago > 5 ? 12 : s.visceralFat));
+    past.set("sensor.time_asleep", (ago) => (ago <= 2 ? 375 : 438));
+    past.set("sensor.heart_rate_variability", () => 41);
+  }
+  return past;
+}
